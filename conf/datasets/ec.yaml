@@ -1,0 +1,20 @@
+dataset_name: ec
+split: structure
+split_similarity_threshold: 0.7
+data_dir: /home/wangx86/ICLR-2026/BioBlobs/data  #absolute path
+test_mode: false  
+edge_types: knn_30
+ec_level: 3  # EC hierarchy level (1-4): 1=main class, 2=subclass, 3=sub-subclass, 4=specific enzyme
+
+# Encoder configuration
+encoder: gvp  # Future: 'gearnet', 'egnn', etc.
+
+# Preprocessing parameters
+preprocessing:
+  use_biopandas: true  # Always use Biopandas for PDB parsing
+  min_backbone_completion: 0.95  # Filter proteins with <50% complete backbone
+  num_workers: 8  # Number of parallel workers for PDB parsing (set to 1 to disable)
+  
+# GVP encoder params (backward compatible - keep at top level)
+num_rbf: 16
+num_positional_embeddings: 16

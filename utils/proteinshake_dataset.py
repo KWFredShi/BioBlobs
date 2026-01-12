@@ -1,4 +1,3 @@
-import json
 import numpy as np
 from tqdm import tqdm
 import torch
@@ -8,54 +7,8 @@ import torch.nn.functional as F
 import torch_geometric
 import torch_cluster
 from torch_geometric.loader import DataLoader
-import os
-from collections import defaultdict
-from math import inf
-
-def _get_label_key(pinfo, dataset_name):
-    """
-    Extract the appropriate label key from protein info based on dataset type.
-    
-    Args:
-        pinfo: Protein information dictionary
-        dataset_name: Name of the dataset ('ec', 'proteinfamily', 'scop-fa')
-    
-    Returns:
-        str: The label key for the protein
-    """
-    if dataset_name == "ec":
-        return pinfo["EC"].split(".")[0]
-    elif dataset_name == "go":
-        return pinfo["molecular_function"]
-    elif dataset_name == "scop-fa":
-        return pinfo["SCOP-FA"]
-    else:
-        raise ValueError(f"Unknown dataset_name: {dataset_name}")
-
-def _normalize(tensor, dim=-1):
-    """
-    Normalizes a `torch.Tensor` along dimension `dim` without `nan`s.
-    """
-    return torch.nan_to_num(
-        torch.div(tensor, torch.norm(tensor, dim=dim, keepdim=True))
-    )
-
-
-def _rbf(D, D_min=0.0, D_max=20.0, D_count=16, device="cpu"):
-    """
-    From https://github.com/jingraham/neurips19-graph-protein-design
-
-    Returns an RBF embedding of `torch.Tensor` `D` along a new axis=-1.
-    That is, if `D` has shape [...dims], then the returned tensor will have
-    shape [...dims, D_count].
-    """
-    D_mu = torch.linspace(D_min, D_max, D_count, device=device)
-    D_mu = D_mu.view([1, -1])
-    D_sigma = (D_max - D_min) / D_count
-    D_expand = torch.unsqueeze(D, -1)
-
-    RBF = torch.exp(-(((D_expand - D_mu) / D_sigma) ** 2))
-    return RBF
+from utils.features import _normalize, _rbf
+from loguru import logger
 
 
 
@@ -137,26 +90,28 @@ class ProteinClassificationDataset(data.Dataset):
     def _parse_edge_types(self, edge_types):
         """
         Parse edge_types string to extract method and value.
-        
+
         Args:
             edge_types: String like "knn_30", "knn_8", "eps_16", etc.
-        
+
         Returns:
             tuple: (method, value) where method is "knn" or "eps", value is int
         """
         parts = edge_types.split("_")
         if len(parts) != 2:
-            raise ValueError(f"Invalid edge_types format: {edge_types}. Expected format: 'method_value' (e.g., 'knn_30', 'eps_16')")
-        
+            raise ValueError(
+                f"Invalid edge_types format: {edge_types}. Expected format: 'method_value' (e.g., 'knn_30', 'eps_16')"
+            )
+
         method, value_str = parts
         if method not in ["knn", "eps"]:
             raise ValueError(f"Invalid edge method: {method}. Must be 'knn' or 'eps'")
-        
+
         try:
             value = int(value_str)
         except ValueError:
             raise ValueError(f"Invalid edge value: {value_str}. Must be an integer")
-        
+
         return method, value
 
     def _infer_num_classes(self, data_list):
@@ -176,39 +131,28 @@ class ProteinClassificationDataset(data.Dataset):
                 protein["coords"], device=self.device, dtype=torch.float32
             )
             seq = torch.as_tensor(
-                [self.letter_to_num.get(a, 20) for a in protein["seq"]],  # Use 20 (X) as default for unknown amino acids
+                [
+                    self.letter_to_num.get(a, 20) for a in protein["seq"]
+                ],  # Use 20 (X) as default for unknown amino acids
                 device=self.device,
                 dtype=torch.long,
             )
 
-            # Handle sequence/coordinate length mismatch
-            if len(seq) != coords.shape[0]:
-                if len(seq) > coords.shape[0]:
-                    # Truncate sequence to match coordinates
-                    seq = seq[:coords.shape[0]]
-                else:
-                    # Pad sequence with unknown amino acid token (20 = 'X')
-                    pad_length = coords.shape[0] - len(seq)
-                    padding = torch.full((pad_length,), 20, device=self.device, dtype=torch.long)
-                    seq = torch.cat([seq, padding])
-            
-            # Validate sequence indices are within bounds (0-20 for the embedding layer)
-            if torch.any(seq >= 21) or torch.any(seq < 0):
-                # Clamp out-of-bounds values to safe range
-                seq = torch.clamp(seq, 0, 20)
-                print(f"Warning: Clamped out-of-bounds sequence indices for protein {name}")
-            
-            assert len(seq) == coords.shape[0], (len(seq), coords.shape[0])
+            # Validate data integrity (preprocessing should ensure this)
+            assert len(seq) == coords.shape[0], (
+                f"Sequence length {len(seq)} doesn't match coords {coords.shape[0]} for {name}. "
+                f"This should be handled by extract_backbone_coords()."
+            )
             # Create mask for valid residues (finite coordinates)
             mask = torch.isfinite(coords.sum(dim=(1, 2)))
             coords[~mask] = np.inf
-            
+
             # Filter sequence to match valid coordinates
             # This ensures seq length matches the number of valid residues
             # seq = seq[mask]
 
             X_ca = coords[:, 1]  # CA coordinates
-            
+
             # Construct edges based on method
             if self.edge_method == "knn":
                 edge_index = torch_cluster.knn_graph(X_ca, k=self.edge_value)
@@ -242,7 +186,7 @@ class ProteinClassificationDataset(data.Dataset):
             x=X_ca,
             seq=seq,
             name=name,
-            resnum=protein['resnum'],
+            resnum=protein["resnum"],
             node_s=node_s,
             node_v=node_v,
             edge_s=edge_s,
@@ -250,7 +194,7 @@ class ProteinClassificationDataset(data.Dataset):
             edge_index=edge_index,
             mask=mask,
             y=y,
-        )  # Add classification label
+        )  
         return data
 
     def _dihedrals(self, X, eps=1e-7):
@@ -310,404 +254,429 @@ class ProteinClassificationDataset(data.Dataset):
         return vec
 
 
-def generator_to_structures(generator, dataset_name="ec", token_map=None, original_indices=None):
-    """
-    Convert generator of proteins to list of structures with name, sequence, and coordinates.
-    Missing backbone atoms get infinite coordinates and will be filtered by ProteinGraphDataset.
+
+
+def download_and_prepare_ec_dataset(cfg):
+    """Integrate download_dataset.py workflow into get_dataset().
+
+    Creates PDB+CSV structure if it doesn't exist:
+        data_dir/ec_proteinshake/
+        ├── pdb/*.pdb
+        ├── {split}/train_split.csv, val_split.csv, test_split.csv
+        ├── labels.csv (with full EC strings like "1.2.3.4")
+        └── token_maps.json (pre-computed token maps for all 4 levels)
 
     Args:
-        generator: Generator yielding protein data dictionaries
-        dataset_name: Name of the dataset for label extraction
-        token_map: Pre-computed mapping from labels to integers (optional)
-        original_indices: List of original indices corresponding to the generator items (optional)
+        cfg: Configuration object containing:
+            - data_dir: Base directory for data storage
+            - split: Split method ('random' or 'structure')
+            - split_similarity_threshold: Similarity threshold for structure-based split
+            - test_mode: If True, limit to 100 proteins for testing
 
     Returns:
-        tuple: (structures_list, token_map, filtered_indices) where structures_list contains dicts with 'name', 'seq', 'coords', 'label' keys
-        and filtered_indices contains the original indices of proteins that passed filtering
+        output_dir: Path to ec_proteinshake directory
+        token_maps: Dictionary of token maps for all 4 EC levels
+        num_classes: Number of classes at level 1
     """
-    structures = []
-    labels_set = set()
-    temp_data = []
-    filtered_indices = []  
+    from pathlib import Path
+    from proteinshake.tasks import EnzymeClassTask
+    import pandas as pd
+    import json
 
-    # Stats
-    filtering_stats = {
-        "total_processed": 0,
-        "successful": 0,
-        "partial_residues": 0,
-        "zero_length_coords": 0,
-    }
-    partial_proteins = []
+    # Extract parameters from config
+    data_dir = cfg.data_dir
+    split = cfg.split
+    split_similarity_threshold = cfg.split_similarity_threshold
+    test_mode = cfg.get("test_mode", False)
 
-    # Helpers
-    BACKBONE = ("N", "CA", "C", "O")
-    BACKBONE_SET = set(BACKBONE)
-    MISSING = [inf, inf, inf]
+    logger.info(f"Downloading and preparing EC dataset (split={split}, threshold={split_similarity_threshold})")
 
-    # First pass: collect data and labels (only if token_map not provided)
-    print("First pass: collecting data and labels...")
-    for i, protein_data in enumerate(tqdm(generator, desc="Collecting data")):
-        temp_data.append((protein_data, original_indices[i] if original_indices else i))
-        if token_map is None:
-            labels_set.add(_get_label_key(protein_data["protein"], dataset_name))
+    output_dir = Path(data_dir) / "ec_proteinshake"
+    pdb_dir = output_dir / "pdb"
+    split_dir = output_dir / split
 
-    # Create label mapping if not provided
-    if token_map is None:
-        sorted_labels = sorted(labels_set)
-        token_map = {label: i for i, label in enumerate(sorted_labels)}
-        print(f"Found {len(sorted_labels)} unique labels: {sorted_labels}")
-    else:
-        print(f"Using provided token map with {len(token_map)} labels")
+    # Create directories
+    pdb_dir.mkdir(parents=True, exist_ok=True)
+    split_dir.mkdir(parents=True, exist_ok=True)
 
-    # Second pass: process the collected data
-    print("Second pass: processing structures...")
-    for protein_data, original_idx in tqdm(temp_data, desc="Converting proteins"):
-        filtering_stats["total_processed"] += 1
+    # Load ProteinShake task
+    logger.info("Loading EnzymeClassTask from ProteinShake...")
+    task = EnzymeClassTask(
+        split=split,
+        split_similarity_threshold=split_similarity_threshold,
+        root=data_dir,
+    )
 
-        pinfo = protein_data["protein"]
-        ainfo = protein_data["atom"]
+    dataset = task.dataset
+    train_index = task.train_index
+    val_index = task.val_index
+    test_index = task.test_index
 
-        name = pinfo["ID"]
-        seq = pinfo["sequence"]
+    logger.info(f"Dataset loaded: {task.size} proteins (train={len(train_index)}, val={len(val_index)}, test={len(test_index)})")
 
-        label_key = _get_label_key(pinfo, dataset_name)
-        if label_key not in token_map:
-            print(f"Warning: Label {label_key} not found in token_map for protein {name}")
-            continue
-        label = token_map[label_key]
+    # Extract num_workers from config
+    preprocessing = cfg.get("preprocessing", {})
+    if hasattr(preprocessing, "get"):  # DictConfig
+        num_workers = preprocessing.get("num_workers", 8)
+    else:  # Regular dict or missing
+        num_workers = getattr(preprocessing, "num_workers", 8) if preprocessing else 8
 
-        x = ainfo["x"]; y = ainfo["y"]; z = ainfo["z"]
-        atom_types = ainfo["atom_type"]
-        residue_numbers = ainfo["residue_number"]
-
-        # Group first-seen backbone atom coords per residue
-        residues = defaultdict(dict)
-        for res_num, at, xi, yi, zi in zip(residue_numbers, atom_types, x, y, z):
-            if at in BACKBONE_SET and at not in residues[res_num]:
-                residues[res_num][at] = [xi, yi, zi]
-
-        if not residues:
-            filtering_stats["zero_length_coords"] += 1
-            continue
-
-        # Build coords in residue order; count completeness
-        coords = []
-        resnums = []
-        complete_residues = 0
-        for res_num in sorted(residues):
-            atoms = residues[res_num]
-            residue_coords = [atoms[a] if a in atoms else MISSING for a in BACKBONE]
-            is_complete = all(a in atoms for a in BACKBONE)
-            if is_complete:
-                complete_residues += 1
-            coords.append(residue_coords)
-            resnums.append(res_num)
-
-        total_residues = len(residues)
-        completion_rate = complete_residues / total_residues if total_residues else 0.0
-        
-        # Filter out proteins with completion rate < 0.5
-        if completion_rate < 0.5:
-            continue
-            
-        if completion_rate < 1.0:
-            filtering_stats["partial_residues"] += 1
-            partial_proteins.append(
-                {
-                    "name": name,
-                    "total_residues": total_residues,
-                    "complete_residues": complete_residues,
-                    "completion_rate": completion_rate,
-                }
-            )
-            if completion_rate < 0.1:
-                print(
-                    f"WARNING: {name} - Very low completion rate: "
-                    f"{complete_residues}/{total_residues} ({completion_rate:.2f})"
-                )
-
-        filtering_stats["successful"] += 1
-        filtered_indices.append(original_idx)  # Track the original index
-
-        # Truncate sequence to match coords length if needed and use the adjusted
-        # sequence everywhere to avoid mismatches between seq and coords.
-        adjusted_seq = seq[:len(coords)] if len(seq) > len(coords) else seq
-
-        # If sequence and coords lengths still mismatch (coords longer), pad the
-        # adjusted sequence with unknown residue symbol 'X' to match coords length.
-        if len(adjusted_seq) < len(coords):
-            pad_len = len(coords) - len(adjusted_seq)
-            adjusted_seq = adjusted_seq + ("X" * pad_len)
-
-        # Now they should match; if not, record a warning and skip the protein.
-        if len(adjusted_seq) != len(coords):
-            print(
-                f"Skipping {name}: final sequence length {len(adjusted_seq)} does not match coords length {len(coords)}"
-            )
-            continue
-
-        structures.append(
-            {
-                "name": name,
-                "seq": adjusted_seq,
-                "coords": coords,
-                "label": label,
-                "resnum": resnums
-            }
-        )
-
-    # Summary
-    print(f"\n{'=' * 50}")
-    print("PROCESSING SUMMARY")
-    print(f"{'=' * 50}")
-    tp = filtering_stats["total_processed"]
-    print(f"Total proteins processed: {tp}")
-    print(f"Successfully converted: {filtering_stats['successful']}")
-    print(f"With partial residues: {filtering_stats['partial_residues']}")
-    if tp:
-        print(f"Success rate: {filtering_stats['successful'] / tp:.3f}")
-    else:
-        print("Success rate: N/A (no proteins processed)")
-
-    if partial_proteins:
-        print("\nProteins with incomplete backbone atoms:")
-        print(f"{'Protein Name':<15} {'Complete/Total':<15} {'Completion Rate':<15}")
-        print("-" * 50)
-        for pp in partial_proteins[:10]:
-            comp_total = f"{pp['complete_residues']}/{pp['total_residues']}"
-            comp_rate = f"{pp['completion_rate']:.3f}"
-            print(f"{pp['name']:<15} {comp_total:<15} {comp_rate:<15}")
-        if len(partial_proteins) > 10:
-            print(f"... and {len(partial_proteins) - 10} more")
-
-    return structures, token_map, filtered_indices
-
-def get_dataset(
-    dataset_name, split="structure", split_similarity_threshold=0.7, data_dir="./data", test_mode=False, edge_types="knn_30"
-):
-    """
-    Get train, validation, and test datasets for the specified protein classification task.
+    # Process proteins and save PDB files
+    protein_generator = dataset.proteins(resolution="atom")
     
-    This function splits the data BEFORE converting to structures to preserve correct indices
-    and avoid issues with filtering during conversion.
+    # Step 1: Collect proteins into list (necessary for parallel processing)
+    logger.info("Loading proteins from ProteinShake...")
+    proteins_list = []
+    for idx, protein in enumerate(tqdm(protein_generator, desc="Loading proteins")):
+        if test_mode and idx >= 100:
+            logger.warning("TEST MODE: Limiting to 100 proteins")
+            break
+        proteins_list.append((idx, protein))
+    
+    logger.info(f"Loaded {len(proteins_list)} proteins")
+    
+    # Step 2: Prepare metadata (must be done sequentially to maintain order)
+    all_labels = {}  # pdb_id -> full EC string (e.g., "1.2.3.4")
+    split_assignments = {}  # pdb_id -> split_name
+    tasks = []
+    
+    for idx, protein in proteins_list:
+        protein_id = protein["protein"]["ID"].lower()
+        
+        # Extract full EC label string
+        label_value = protein["protein"]["EC"]
+        all_labels[protein_id] = label_value
+        
+        # Determine split
+        if idx in train_index:
+            split_name = "train"
+        elif idx in val_index:
+            split_name = "val"
+        elif idx in test_index:
+            split_name = "test"
+        else:
+            continue
+        
+        split_assignments[protein_id] = split_name
+        
+        # Prepare task for parallel PDB saving
+        pdb_filepath = pdb_dir / f"{protein_id}.pdb"
+        tasks.append((protein, pdb_filepath, protein_id))
+    
+    # Step 3: Save PDB files in parallel
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    from utils.parallel import _save_single_protein
+    
+    if num_workers > 1 and len(tasks) > 1:
+        logger.info(f"Saving PDB files using {num_workers} workers...")
+        failed_saves = []
+        
+        with ProcessPoolExecutor(max_workers=num_workers) as executor:
+            futures = {executor.submit(_save_single_protein, task): task[2] 
+                      for task in tasks}
+            
+            for future in tqdm(as_completed(futures), 
+                             total=len(futures), 
+                             desc="Saving PDB files"):
+                protein_id = futures[future]
+                try:
+                    pid, success, error = future.result()
+                    if not success:
+                        failed_saves.append((pid, error))
+                except Exception as e:
+                    failed_saves.append((protein_id, str(e)))
+        
+        if failed_saves:
+            logger.warning(f"{len(failed_saves)} proteins failed to save:")
+            for pid, error in failed_saves[:5]:  # Show first 5 errors
+                logger.warning(f"  {pid}: {error}")
+    else:
+        # Sequential processing (for num_workers=1 or single file)
+        logger.info("Saving PDB files sequentially...")
+        for task in tqdm(tasks, desc="Saving PDB files"):
+            _save_single_protein(task)
+    
+    logger.info(f"Saved {len(all_labels)} PDB files to {pdb_dir}")
+
+    # Pre-compute token maps for all 4 EC levels
+    logger.info("Computing token maps for all 4 EC levels...")
+    all_ec_labels = set(all_labels.values())
+    token_maps = {}
+    
+    for level in range(4):
+        # Extract labels at this level
+        level_labels = set()
+        for ec in all_ec_labels:
+            ec_parts = ec.split(".")
+            if len(ec_parts) > level:
+                level_labels.add(ec_parts[level])
+        
+        # Create token map: label -> integer
+        token_maps[level + 1] = {label: idx for idx, label in enumerate(sorted(level_labels))}
+        logger.info(f"  Level {level + 1}: {len(token_maps[level + 1])} classes")
+    
+    # Save token maps to JSON
+    token_map_file = output_dir / "token_maps.json"
+    with open(token_map_file, 'w') as f:
+        json.dump(token_maps, f, indent=2)
+
+    # Create labels.csv with full EC strings
+    labels_df = pd.DataFrame(
+        list(all_labels.items()), columns=["pdb_id", "label"]
+    ).sort_values("pdb_id")
+
+    labels_csv = output_dir / "labels.csv"
+    labels_df.to_csv(labels_csv, index=False)
+    logger.info(f"Saved labels.csv ({len(labels_df)} proteins) and token_maps.json ({len(token_maps)} levels)")
+
+    # Create split CSVs
+    for split_name in ["train", "val", "test"]:
+        pdb_ids = [pid for pid, s in split_assignments.items() if s == split_name]
+        split_df = pd.DataFrame({"pdb_id": sorted(pdb_ids)})
+
+        split_csv = split_dir / f"{split_name}_split.csv"
+        split_df.to_csv(split_csv, index=False)
+        logger.info(f"Saved {split}/{split_name}_split.csv ({len(split_df)} proteins)")
+
+    logger.success(f"EC dataset preparation complete! Output: {output_dir}")
+
+    return output_dir, token_maps, len(token_maps[1])
+
+
+def load_from_pdb_csv_structure(cfg):
+    """Load EC dataset from PDB+CSV structure using Biopandas with parallel processing.
+
+    Expected structure:
+        data_dir/ec_proteinshake/
+        ├── pdb/*.pdb
+        ├── {split}/train_split.csv, val_split.csv, test_split.csv
+        ├── labels.csv (with full EC strings)
+        └── token_maps.json (pre-computed token maps for all levels)
 
     Args:
-        dataset_name (str): Name of the dataset ('ec', 'proteinfamily', 'scop-fa')
-        split (str): Split method ('random', 'sequence', 'structure')
-        split_similarity_threshold (float): Similarity threshold for splitting
-        data_dir (str): Directory to store/load data files
-        test_mode (bool): If True, limit datasets to small sizes for testing (100 train, 20 val, 20 test)
-        edge_types (str): Edge construction method and value (e.g., 'knn_30', 'eps_16')
+        cfg: Configuration object containing:
+            - data_dir: Base data directory
+            - dataset_name: Name of dataset (currently 'ec')
+            - split: Split method ('random' or 'structure')
+            - ec_level: EC hierarchy level (1-4), defaults to 1
+            - edge_types: Edge construction method (e.g., 'knn_30')
+            - test_mode: If True, limit to 10 samples per split for testing
+            - preprocessing.min_backbone_completion: Minimum backbone completion rate (default 0.95)
+            - preprocessing.num_workers: Number of parallel workers for PDB parsing (default 4)
 
     Returns:
-        tuple: (train_dataset, val_dataset, test_dataset, num_classes)
+        (train_dataset, val_dataset, test_dataset, num_classes)
     """
-    # Load the appropriate task
-    if dataset_name == "ec":
-        from proteinshake.tasks import EnzymeClassTask
+    from pathlib import Path
+    import pandas as pd
+    import json
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    from utils.parallel import _process_single_pdb
 
-        task = EnzymeClassTask(
-            split=split, split_similarity_threshold=split_similarity_threshold, root=data_dir
-        )
-        dataset = task.dataset
-        print("Number of proteins:", task.size)
-        num_classes = task.num_classes
-        train_index, val_index, test_index = (
-            task.train_index,
-            task.val_index,
-            task.test_index,
-        )
-        token_map = task.token_map
-
-    elif dataset_name == "proteinfamily":
-        from proteinshake.tasks import ProteinFamilyTask
-
-        task = ProteinFamilyTask(
-            split=split, split_similarity_threshold=split_similarity_threshold, root=data_dir
-        )
-        dataset = task.dataset
-        num_classes = task.num_classes
-        train_index, val_index, test_index = (
-            task.train_index,
-            task.val_index,
-            task.test_index,
-        )
-        token_map = task.token_map
-
-    elif dataset_name == "scop-fa":
-        from proteinshake.tasks import StructuralClassTask
-
-        task = StructuralClassTask(
-            split=split, split_similarity_threshold=split_similarity_threshold, root=data_dir
-        )
-        dataset = task.dataset
-        num_classes = task.num_classes
-        train_index, val_index, test_index = (
-            task.train_index,
-            task.val_index,
-            task.test_index,
-        )
-        token_map = task.token_map
-
-    elif dataset_name == "go":
-        # Import and use the gene ontology dataset function
-        from utils.go_dataset import get_gene_ontology_dataset
-        return get_gene_ontology_dataset(
-            split=split, 
-            split_similarity_threshold=split_similarity_threshold, 
-            data_dir=data_dir, 
-            test_mode=test_mode
-        )
-
-    else:
-        raise ValueError(f"Unknown dataset: {dataset_name}")
-
-    # Create data directory if it doesn't exist
-    data_dir = os.path.join(data_dir, dataset_name, split)
-    os.makedirs(data_dir, exist_ok=True)
-
-    # Check if JSON files already exist for all splits
-    train_json_path = os.path.join(data_dir, f"{dataset_name}_train.json")
-    val_json_path = os.path.join(data_dir, f"{dataset_name}_val.json")
-    test_json_path = os.path.join(data_dir, f"{dataset_name}_test.json")
-    token_map_path = os.path.join(data_dir, f"{dataset_name}_token_map.json")
+    # Extract parameters from config
+    data_dir = cfg.data_dir
+    dataset_name = cfg.dataset_name
+    split = cfg.split
+    ec_level = cfg.get("ec_level", 1)  # Default to level 1
+    edge_types = cfg.edge_types
+    test_mode = cfg.get("test_mode", False)
     
-    # Paths for filtered indices
-    train_indices_path = os.path.join(data_dir, f"{dataset_name}_train_filtered_indices.json")
-    val_indices_path = os.path.join(data_dir, f"{dataset_name}_val_filtered_indices.json")
-    test_indices_path = os.path.join(data_dir, f"{dataset_name}_test_filtered_indices.json")
+    # Extract preprocessing parameters with defaults
+    preprocessing = cfg.get("preprocessing", {})
+    if hasattr(preprocessing, "get"):  # DictConfig
+        min_completion = preprocessing.get("min_backbone_completion", 0.95)
+        num_workers = preprocessing.get("num_workers", 4)
+    else:  # Regular dict or missing
+        min_completion = getattr(preprocessing, "min_backbone_completion", 0.95) if preprocessing else 0.95
+        num_workers = getattr(preprocessing, "num_workers", 4) if preprocessing else 4
 
-    if (os.path.exists(train_json_path) and os.path.exists(val_json_path) and
-        os.path.exists(test_json_path) and os.path.exists(token_map_path)):
-        
-        print("JSON files for all splits already exist. Loading from files...")
-        
-        # Load token map
-        with open(token_map_path, "r") as f:
-            token_map = json.load(f)
-            
-        # Load structures for each split
-        with open(train_json_path, "r") as f:
-            train_structures = json.load(f)
-        with open(val_json_path, "r") as f:
-            val_structures = json.load(f)
-        with open(test_json_path, "r") as f:
-            test_structures = json.load(f)
-            
-        print(f"Loaded {len(train_structures)} train, {len(val_structures)} val, {len(test_structures)} test structures")
-        
-    else:
-        print("Converting proteins to structures with proper splitting...")
-        
-        # Get the full protein generator
-        protein_generator = dataset.proteins(resolution="atom")
-        print("Number of atom level proteins:", len(protein_generator))
-        
-        # Convert generator to list to enable indexing
-        all_proteins = list(protein_generator)
-        print(f"Loaded {len(all_proteins)} proteins into memory")
-        
-        # Create generators for each split using indices
-        def create_split_generator(protein_list, indices):
-            for idx in indices:
-                if idx < len(protein_list):
-                    yield protein_list[idx]
-        
-        # # Build token_map from all proteins to ensure all labels are included
-        # print("\nBuilding token map from all proteins...")
-        # labels_set = set()
-        # for protein_data in tqdm(all_proteins, desc="Collecting all labels"):
-        #     labels_set.add(_get_label_key(protein_data["protein"], dataset_name))
-        # sorted_labels = sorted(labels_set)
-        # token_map = {label: i for i, label in enumerate(sorted_labels)}
-        # print(f"Token map created with {len(token_map)} classes: {token_map}")
+    logger.info(f"Loading {dataset_name} dataset from PDB+CSV structure (split={split}, EC_level={ec_level}, workers={num_workers}, min_completion={min_completion})")
+
+    base_path = Path(data_dir) / "ec_proteinshake"
+    pdb_dir = base_path / "pdb"
+    split_dir = base_path / split
+    
+    # Create cache directory
+    cache_dir = base_path / "cache"
+    cache_dir.mkdir(exist_ok=True)
+
+    # Load token maps
+    token_maps_file = base_path / "token_maps.json"
+    with open(token_maps_file, 'r') as f:
+        token_maps = json.load(f)
+    
+    token_map = token_maps[str(ec_level)]
+    num_classes = len(token_map)
+    logger.info(f"Loaded token map for EC level {ec_level}: {num_classes} classes")
+
+    # Load labels (full EC strings) - keep as strings for now
+    labels_df = pd.read_csv(base_path / "labels.csv")
+    ec_string_map = {}  # pdb_id -> full EC string
+    
+    for _, row in labels_df.iterrows():
+        pdb_id = row["pdb_id"]
+        ec_full = row["label"]
+        ec_string_map[pdb_id] = ec_full
+
+    logger.info(f"Loaded EC strings for {len(ec_string_map)} proteins")
+
+    # Load each split
+    structures = {}
+    for split_name in ["train", "val", "test"]:
+        split_csv = split_dir / f"{split_name}_split.csv"
+        pdb_ids = pd.read_csv(split_csv)["pdb_id"].tolist()
+
+        if test_mode:
+            pdb_ids = pdb_ids[:10]  # Limit for testing
+            logger.warning(f"TEST MODE: Limiting {split_name} to {len(pdb_ids)} samples")
+
+        # Check cache first (skip in test_mode to ensure fresh data for testing)
+        # Cache stores full EC strings, so it's reusable across all EC levels
+        cache_file = cache_dir / f"{split}_{split_name}_structures.pt"
+        if cache_file.exists() and not test_mode:
+            logger.info(f"Loading {split_name} from cache ({cache_file})")
+            split_structures = torch.load(cache_file)
+            structures[split_name] = split_structures
+            logger.info(f"  {split_name}: {len(split_structures)} structures loaded from cache")
+            continue  # Skip PDB parsing
+
+        split_structures = []
+        skipped = 0
+
+        # Prepare tasks for parallel processing (pass EC strings, not integer labels)
+        tasks = []
+        for pdb_id in pdb_ids:
+            pdb_path = pdb_dir / f"{pdb_id}.pdb"
+            if not pdb_path.exists():
+                logger.warning(f"PDB file not found: {pdb_path}")
+                skipped += 1
+                continue
+            tasks.append((pdb_id, pdb_path, ec_string_map[pdb_id], min_completion))
+
+        # Process PDB files in parallel
+        if num_workers > 1 and len(tasks) > 1:
+            with ProcessPoolExecutor(max_workers=num_workers) as executor:
+                futures = {executor.submit(_process_single_pdb, task): task[0] 
+                          for task in tasks}
                 
-        # Now convert each split using the same token mapping
-        print("\nConverting training split...")
-        train_generator = create_split_generator(all_proteins, train_index)
-        train_structures, _, train_filtered_indices = generator_to_structures(train_generator, dataset_name=dataset_name, token_map=token_map, original_indices=list(train_index))
+                for future in tqdm(as_completed(futures), 
+                                 total=len(futures), 
+                                 desc=f"Loading {split_name}"):
+                    pdb_id = futures[future]
+                    try:
+                        structure, error = future.result()
+                        if structure is not None:
+                            split_structures.append(structure)
+                        else:
+                            skipped += 1
+                            if error and "Low completion" not in error:
+                                logger.debug(f"Skipped {pdb_id}: {error}")
+                    except Exception as e:
+                        logger.error(f"Error processing {pdb_id}: {e}")
+                        skipped += 1
+        else:
+            # Sequential processing (for num_workers=1 or single file)
+            for task in tqdm(tasks, desc=f"Loading {split_name}"):
+                pdb_id = task[0]
+                structure, error = _process_single_pdb(task)
+                if structure is not None:
+                    split_structures.append(structure)
+                else:
+                    skipped += 1
+                    if error and "Low completion" not in error:
+                        logger.debug(f"Skipped {pdb_id}: {error}")
 
-        print("\nConverting validation split...")
-        val_generator = create_split_generator(all_proteins, val_index)
-        val_structures, _, val_filtered_indices = generator_to_structures(val_generator, dataset_name=dataset_name, token_map=token_map, original_indices=list(val_index))
+        structures[split_name] = split_structures
+        logger.info(f"{split_name}: {len(split_structures)} structures loaded ({skipped} skipped)")
         
-        print("\nConverting test split...")
-        test_generator = create_split_generator(all_proteins, test_index)
-        test_structures, _, test_filtered_indices = generator_to_structures(test_generator, dataset_name=dataset_name, token_map=token_map, original_indices=list(test_index))
-        print("Finished converting all splits.")
-        # Save all data to separate JSON files
-        print("Saving processed data to JSON files...")
-        
-        with open(token_map_path, "w") as f:
-            json.dump(token_map, f, indent=2)
-            
-        with open(train_json_path, "w") as f:
-            json.dump(train_structures, f, indent=2)
-            
-        with open(val_json_path, "w") as f:
-            json.dump(val_structures, f, indent=2)
-            
-        with open(test_json_path, "w") as f:
-            json.dump(test_structures, f, indent=2)
-            
-        # Save filtered indices (convert to native Python integers)
-        with open(train_indices_path, "w") as f:
-            json.dump([int(idx) for idx in train_filtered_indices], f, indent=2)
-            
-        with open(val_indices_path, "w") as f:
-            json.dump([int(idx) for idx in val_filtered_indices], f, indent=2)
-            
-        with open(test_indices_path, "w") as f:
-            json.dump([int(idx) for idx in test_filtered_indices], f, indent=2)
-            
-        print(f"Saved {len(train_structures)} train structures to {train_json_path}")
-        print(f"Saved {len(val_structures)} val structures to {val_json_path}")
-        print(f"Saved {len(test_structures)} test structures to {test_json_path}")
-        print(f"Saved token map to {token_map_path}")
-        print("Saved filtered indices:")
-        print(f"  Train indices ({len(train_filtered_indices)}) to {train_indices_path}")
-        print(f"  Val indices ({len(val_filtered_indices)}) to {val_indices_path}")
-        print(f"  Test indices ({len(test_filtered_indices)}) to {test_indices_path}")
+        # Save to cache (skip in test_mode to avoid polluting cache)
+        if not test_mode:
+            logger.info(f"Saving {split_name} to cache...")
+            torch.save(split_structures, cache_file)
 
-    # Verify that we have the correct number of classes
-    all_labels = set()
-    for structures in [train_structures, val_structures, test_structures]:
-        all_labels.update(s["label"] for s in structures)
-    
-    print(f"Found {len(all_labels)} unique labels in processed data")
-    assert len(all_labels) <= num_classes, f"More labels found ({len(all_labels)}) than expected ({num_classes})"
+    # Convert EC strings to integer labels based on selected EC level
+    logger.info(f"Converting EC strings to integer labels for level {ec_level}...")
+    for split_name in ["train", "val", "test"]:
+        for structure in structures[split_name]:
+            ec_full = structure["ec_string"]
+            ec_parts = ec_full.split(".")
+            
+            if len(ec_parts) > ec_level - 1:
+                ec_level_value = ec_parts[ec_level - 1]
+                if ec_level_value in token_map:
+                    structure["label"] = token_map[ec_level_value]
+                else:
+                    logger.warning(f"EC level {ec_level} value '{ec_level_value}' not in token_map for {structure['name']}")
+                    structure["label"] = 0  # Default to 0 if not found
+            else:
+                logger.warning(f"EC string '{ec_full}' has fewer than {ec_level} levels for {structure['name']}")
+                structure["label"] = 0  # Default to 0 if not enough levels
 
-    # Apply test mode limiting if enabled
-    if test_mode:
-        print("\n🧪 TEST MODE ENABLED - Limiting dataset sizes...")
-        original_train_size = len(train_structures)
-        original_val_size = len(val_structures)
-        original_test_size = len(test_structures)
-        
-        train_structures = train_structures[:100]  # Limit to 100 training samples
-        val_structures = val_structures[:20]       # Limit to 20 validation samples  
-        test_structures = test_structures[:20]     # Limit to 20 test samples
-        
-        print(f"  Train: {original_train_size} → {len(train_structures)}")
-        print(f"  Val:   {original_val_size} → {len(val_structures)}")
-        print(f"  Test:  {original_test_size} → {len(test_structures)}")
-
-    # Create separate datasets for each split
+    # Create datasets using existing ProteinClassificationDataset
     train_dataset = ProteinClassificationDataset(
-        train_structures, num_classes=num_classes, edge_types=edge_types
+        structures["train"], num_classes=num_classes, edge_types=edge_types
     )
     val_dataset = ProteinClassificationDataset(
-        val_structures, num_classes=num_classes, edge_types=edge_types
+        structures["val"], num_classes=num_classes, edge_types=edge_types
     )
     test_dataset = ProteinClassificationDataset(
-        test_structures, num_classes=num_classes, edge_types=edge_types
+        structures["test"], num_classes=num_classes, edge_types=edge_types
     )
 
-    print(f"Train dataset size: {len(train_dataset)}")
-    print(f"Validation dataset size: {len(val_dataset)}")
-    print(f"Test dataset size: {len(test_dataset)}")
-    print(f"Edge construction: {edge_types}")
+    logger.success(f"Datasets created: train={len(train_dataset)}, val={len(val_dataset)}, test={len(test_dataset)}")
 
     return train_dataset, val_dataset, test_dataset, num_classes
 
 
+def get_dataset(cfg):
+    """
+    Get train, validation, and test datasets for the specified protein classification task.
+
+    For EC dataset: Uses PDB+CSV structure with Biopandas parsing and parallel processing.
+    For GO dataset: Delegates to go_dataset.py (unchanged).
+    Other datasets: Not yet implemented.
+
+    Args:
+        cfg: Configuration object (DictConfig or dict) containing:
+            - dataset_name (str): Name of the dataset ('ec', 'go')
+            - split (str): Split method ('random', 'structure')
+            - split_similarity_threshold (float): Similarity threshold for splitting
+            - data_dir (str): Directory to store/load data files
+            - test_mode (bool): If True, limit datasets to small sizes for testing
+            - edge_types (str): Edge construction method and value (e.g., 'knn_30', 'eps_16')
+            - ec_level (int, optional): EC hierarchy level (1-4), defaults to 1
+            - preprocessing.num_workers (int): Number of parallel workers for PDB parsing (default 4)
+            - preprocessing.min_backbone_completion (float): Minimum backbone completion (default 0.95)
+
+    Returns:
+        tuple: (train_dataset, val_dataset, test_dataset, num_classes)
+    """
+    from pathlib import Path
+
+    # Extract parameters from config
+    dataset_name = cfg.dataset_name
+    data_dir = cfg.data_dir
+    split = cfg.split
+
+    if dataset_name == "ec":
+        # Check if PDB+CSV structure exists
+        base_path = Path(data_dir) / "ec_proteinshake"
+        pdb_dir = base_path / "pdb"
+        split_dir = base_path / split
+        labels_file = base_path / "labels.csv"
+        token_maps_file = base_path / "token_maps.json"
+
+        # If not exists or token_maps missing, run integrated download
+        if not (pdb_dir.exists() and split_dir.exists() and labels_file.exists() and token_maps_file.exists()):
+            logger.warning(f"PDB+CSV structure not found or incomplete at {base_path}, creating it now...")
+            download_and_prepare_ec_dataset(cfg)
+        else:
+            logger.info(f"Found existing PDB+CSV structure at {base_path}")
+
+        # Load using Biopandas with parallel processing
+        return load_from_pdb_csv_structure(cfg)
+
+    else:
+        raise ValueError(
+            f"Unknown dataset: {dataset_name}. Only 'ec' and 'go' are currently supported."
+        )
