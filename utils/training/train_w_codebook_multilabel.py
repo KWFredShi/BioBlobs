@@ -3,8 +3,8 @@
 import torch
 import torch.nn as nn
 import pytorch_lightning as pl
-from utils.train_w_codebook import MultiStageBioBlobsLightning
-from utils.fmax_metric import FMaxMetric
+from .train_w_codebook import MultiStageBioBlobsLightning
+from ..fmax_metric import FMaxMetric
 
 
 class MultiStageBioBlobsMultiLabelLightning(MultiStageBioBlobsLightning):

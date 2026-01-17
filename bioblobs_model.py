@@ -6,9 +6,8 @@ from torch_scatter import scatter_mean, scatter_sum, scatter_max
 from gvp.models import GVP, GVPConvLayer, LayerNorm
 from typing import Tuple, Optional
 import numpy as np
-from utils.VQCodebook import VQCodebookEMA
-from utils.inter_cluster import GlobalClusterAttention, FeatureWiseGateFusion
-from utils.blob_partition import Partitioner
+from utils.models import VQCodebookEMA, Partitioner
+from utils.analysis import GlobalClusterAttention, FeatureWiseGateFusion
 
 
 class BioBlobsModel(nn.Module):

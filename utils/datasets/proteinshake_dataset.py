@@ -7,7 +7,7 @@ import torch.nn.functional as F
 import torch_geometric
 import torch_cluster
 from torch_geometric.loader import DataLoader
-from utils.features import _normalize, _rbf
+from ..features import _normalize, _rbf
 from loguru import logger
 
 
@@ -365,7 +365,7 @@ def download_and_prepare_ec_dataset(cfg):
     
     # Step 3: Save PDB files in parallel
     from concurrent.futures import ProcessPoolExecutor, as_completed
-    from utils.parallel import _save_single_protein
+    from ..parallel import _save_single_protein
     
     if num_workers > 1 and len(tasks) > 1:
         logger.info(f"Saving PDB files using {num_workers} workers...")
@@ -471,7 +471,7 @@ def load_from_pdb_csv_structure(cfg):
     import pandas as pd
     import json
     from concurrent.futures import ProcessPoolExecutor, as_completed
-    from utils.parallel import _process_single_pdb
+    from ..parallel import _process_single_pdb
 
     # Extract parameters from config
     data_dir = cfg.data_dir

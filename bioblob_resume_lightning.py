@@ -4,7 +4,7 @@ import torch.nn as nn
 from typing import Dict, Optional
 from omegaconf import DictConfig
 from bioblobs_model import BioBlobsModel
-from utils.interpretability import dataset_inter_results
+from utils.analysis import dataset_inter_results
 from utils.fmax_metric import FMaxMetric
 
 

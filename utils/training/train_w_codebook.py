@@ -1,14 +1,14 @@
 import os
 import pytorch_lightning as pl
 from bioblobs_model import BioBlobsModel
-from utils.lr_schedule import get_cosine_schedule_with_warmup
+from .lr_schedule import get_cosine_schedule_with_warmup
 import torch
 import torch.nn as nn
 from typing import Dict, Optional
-from utils.interpretability import (
+from ..analysis import (
     dataset_inter_results,
 )
-from utils.loss_schedulers import LossWeightScheduler
+from .loss_schedulers import LossWeightScheduler
 
 
 class MultiStageBioBlobsLightning(pl.LightningModule):

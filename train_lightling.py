@@ -6,7 +6,7 @@ import torch
 import torch.nn as nn
 from typing import Dict, Optional
 from omegaconf import DictConfig
-from utils.interpretability import (
+from utils.analysis import (
     dataset_inter_results,
 )
 

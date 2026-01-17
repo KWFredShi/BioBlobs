@@ -1,6 +1,6 @@
 import torch
 import yaml
-from utils.proteinshake_dataset import get_dataset, create_dataloader
+from utils.datasets import get_dataset, create_dataloader
 from bioblob_resume_lightning import BioBlobsTrainingCodebookModule
 
 

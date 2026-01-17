@@ -6,9 +6,11 @@ training stages, allowing for fine-grained checkpoint management.
 """
 
 import os
+import json
 import torch
 from datetime import datetime
 import pytorch_lightning as pl
+from pytorch_lightning.callbacks import ModelCheckpoint
 from omegaconf import OmegaConf
 
 
@@ -201,6 +203,114 @@ def create_checkpoint_summary(output_dir: str) -> str:
 
     print(f"📋 Checkpoint summary created: {summary_path}")
     return summary_path
+
+
+def create_checkpoint_callback(custom_output_dir, stage_idx, cfg):
+    """Create checkpoint callback for a specific stage."""
+    # Use appropriate metric based on dataset type
+    if cfg.data.dataset_name == "go":
+        monitor_metric = "val_fmax"
+        filename_template = f"best-stage{stage_idx}-{{epoch:02d}}-{{val_fmax:.3f}}"
+    else:
+        monitor_metric = "val_acc"
+        filename_template = f"best-stage{stage_idx}-{{epoch:02d}}-{{val_acc:.3f}}"
+    
+    return ModelCheckpoint(
+        monitor=monitor_metric,
+        mode="max",
+        save_top_k=1,
+        dirpath=os.path.join(custom_output_dir, f"stage{stage_idx}"),
+        filename=filename_template,
+        save_last=True,
+    )
+
+
+def save_final_summary(cfg, custom_output_dir, stage0_results, stage1_results, init_stats, wandb_logger=None):
+    """Create and save final summary comparing both stages."""
+    print("\n" + "=" * 70)
+    print("FINAL SUMMARY - MULTI-STAGE TRAINING")
+    print("=" * 70)
+    
+    final_summary = {
+        "dataset": cfg.data.dataset_name,
+        "split": cfg.data.split,
+        "total_epochs": cfg.train.stage0.epochs + cfg.train.stage1.epochs,
+        "batch_size": cfg.train.batch_size,
+        "codebook_initialization": init_stats,
+        "stage0": stage0_results,
+        "stage1": stage1_results,
+        "comparison": {},
+    }
+    
+    # Build comparison based on available metrics
+    stage0_metrics = stage0_results['test_metrics']
+    stage1_metrics = stage1_results['test_metrics']
+    
+    if 'test_acc' in stage0_metrics and 'test_acc' in stage1_metrics:
+        # Single-label classification
+        final_summary["comparison"] = {
+            "test_acc_improvement": stage1_metrics['test_acc'] - stage0_metrics['test_acc'],
+            "test_loss_stage0": stage0_metrics.get('test_loss', 'N/A'),
+            "test_loss_stage1": stage1_metrics.get('test_loss', 'N/A'),
+        }
+    elif 'test_fmax' in stage0_metrics and 'test_fmax' in stage1_metrics:
+        # Multi-label classification
+        final_summary["comparison"] = {
+            "test_fmax_improvement": stage1_metrics['test_fmax'] - stage0_metrics['test_fmax'],
+            "test_loss_stage0": stage0_metrics.get('test_loss', 'N/A'),
+            "test_loss_stage1": stage1_metrics.get('test_loss', 'N/A'),
+        }
+    
+    # Log final comparison to WandB
+    if wandb_logger is not None:
+        if 'test_acc_improvement' in final_summary['comparison']:
+            # Single-label metrics
+            wandb_logger.experiment.log({
+                "final/test_acc_improvement": final_summary['comparison']['test_acc_improvement'],
+                "final/stage0_test_acc": stage0_metrics['test_acc'],
+                "final/stage1_test_acc": stage1_metrics['test_acc'],
+                "final/stage0_test_loss": stage0_metrics.get('test_loss', 0),
+                "final/stage1_test_loss": stage1_metrics.get('test_loss', 0),
+            })
+        elif 'test_fmax_improvement' in final_summary['comparison']:
+            # Multi-label metrics
+            wandb_logger.experiment.log({
+                "final/test_fmax_improvement": final_summary['comparison']['test_fmax_improvement'],
+                "final/stage0_test_fmax": stage0_metrics['test_fmax'],
+                "final/stage1_test_fmax": stage1_metrics['test_fmax'],
+                "final/stage0_test_loss": stage0_metrics.get('test_loss', 0),
+                "final/stage1_test_loss": stage1_metrics.get('test_loss', 0),
+            })
+    
+    # Save final summary
+    final_summary_path = os.path.join(custom_output_dir, "final_summary.json")
+    with open(final_summary_path, "w") as f:
+        json.dump(final_summary, f, indent=2)
+    
+    # Print comparison
+    print("\n📊 STAGE COMPARISON:")
+    print("  Stage 0 (Baseline):")
+    
+    if 'test_acc' in stage0_metrics:
+        # Single-label classification
+        print(f"    - Test Accuracy: {stage0_metrics['test_acc']:.4f}")
+        print(f"    - Test Loss:     {stage0_metrics.get('test_loss', 'N/A'):.4f}")
+        print("  Stage 1 (With Codebook):")
+        print(f"    - Test Accuracy: {stage1_metrics['test_acc']:.4f}")
+        print(f"    - Test Loss:     {stage1_metrics.get('test_loss', 'N/A'):.4f}")
+        print("  Improvement:")
+        print(f"    - Accuracy Δ:    {final_summary['comparison']['test_acc_improvement']:+.4f}")
+    elif 'test_fmax' in stage0_metrics:
+        # Multi-label classification
+        print(f"    - Test F-max:    {stage0_metrics['test_fmax']:.4f}")
+        print(f"    - Test Loss:     {stage0_metrics.get('test_loss', 'N/A'):.4f}")
+        print("  Stage 1 (With Codebook):")
+        print(f"    - Test F-max:    {stage1_metrics['test_fmax']:.4f}")
+        print(f"    - Test Loss:     {stage1_metrics.get('test_loss', 'N/A'):.4f}")
+        print("  Improvement:")
+        print(f"    - F-max Δ:       {final_summary['comparison']['test_fmax_improvement']:+.4f}")
+    
+    return final_summary
 
 
 ### Functions to be deleted in future versions ###

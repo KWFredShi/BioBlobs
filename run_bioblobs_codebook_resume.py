@@ -3,13 +3,13 @@ import hydra
 from omegaconf import DictConfig, OmegaConf
 import pytorch_lightning as pl
 from pytorch_lightning.loggers import WandbLogger
-from utils.proteinshake_dataset import get_dataset, create_dataloader
+from utils.datasets import get_dataset, create_dataloader
 from utils.utils import set_seed
 import torch
 import wandb
 from datetime import datetime
 from pytorch_lightning.callbacks import ModelCheckpoint
-from utils.interpretability import (
+from utils.analysis import (
     print_interpretability_summary,
     save_interpretability_results,
     dataset_inter_results,
