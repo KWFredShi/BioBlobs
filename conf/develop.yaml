@@ -1,0 +1,17 @@
+defaults:
+  - datasets: ec
+  - _self_
+
+# Hydra configuration
+hydra:
+  job:
+    chdir: true  # Change to run directory (saves outputs in run.dir automatically)
+  run:
+    dir: ./outputs/develop/${now:%Y-%m-%d_%H-%M-%S}
+  output_subdir: null
+
+train:
+  batch_size: 128
+  num_workers: 32
+  seed: 42 
+

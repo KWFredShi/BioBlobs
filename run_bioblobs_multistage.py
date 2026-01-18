@@ -19,7 +19,6 @@ from utils.utils import set_seed
 # Model classes
 from utils.training import (
     MultiStageBioBlobsLightning,
-    MultiStageBioBlobsMultiLabelLightning,
     create_wandb_logger,
     create_trainer,
     train_and_evaluate_stage,
@@ -30,7 +29,7 @@ from utils.training import (
 from utils.save_checkpoints import create_checkpoint_callback, save_final_summary
 
 
-@hydra.main(version_base="1.1", config_path="conf", config_name="config_bioblobs_multistage")
+@hydra.main(version_base="1.1", config_path="conf", config_name="develop")
 def main(cfg: DictConfig):
     print("BioBlobs Multi-Stage Training")
     print("=" * 70)
@@ -47,12 +46,7 @@ def main(cfg: DictConfig):
 
     # Get datasets
     train_dataset, val_dataset, test_dataset, num_classes = get_dataset(
-        dataset_name=cfg.data.dataset_name,
-        split=cfg.data.split,
-        split_similarity_threshold=cfg.data.split_similarity_threshold,
-        data_dir=to_absolute_path(cfg.data.data_dir),
-        test_mode=cfg.data.get("test_mode", False),
-        edge_types=cfg.data.edge_types,
+        cfg.datasets
     )
 
     # Create dataloaders
@@ -66,16 +60,16 @@ def main(cfg: DictConfig):
         test_dataset, cfg.train.batch_size, cfg.train.num_workers, shuffle=False
     )
 
+    a = 1
+    torch.save(a, "a.pt")
+
     return
 
     # Create multi-stage model (choose based on dataset type)
     print("\nCreating Multi-Stage BioBlobs model...")
-    if cfg.data.dataset_name == "go":
-        print("Using MultiStageBioBlobsMultiLabelLightning for multi-label GO classification")
-        model = MultiStageBioBlobsMultiLabelLightning(cfg.model, cfg.train, num_classes)
-    else:
-        print("Using MultiStageBioBlobsLightning for single-label classification")
-        model = MultiStageBioBlobsLightning(cfg.model, cfg.train, num_classes)
+
+    print("Using MultiStageBioBlobsLightning for single-label classification")
+    model = MultiStageBioBlobsLightning(cfg.model, cfg.train, num_classes)
 
     print("\nModel Architecture:")
     print(f"Total parameters: {sum(p.numel() for p in model.parameters()):,}")

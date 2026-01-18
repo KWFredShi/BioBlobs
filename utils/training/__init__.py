@@ -1,6 +1,6 @@
 """Training utilities for BioBlobs."""
 
-from .train import BioBlobsLightning, BioBlobsMultiLabelLightning
+# from .train import BioBlobsLightning, BioBlobsMultiLabelLightning
 from .train_w_codebook import MultiStageBioBlobsLightning
 from .train_w_codebook_multilabel import MultiStageBioBlobsMultiLabelLightning
 from .training_helpers import (
@@ -14,8 +14,8 @@ from .lr_schedule import get_cosine_schedule_with_warmup
 from .loss_schedulers import LossWeightScheduler
 
 __all__ = [
-    'BioBlobsLightning',
-    'BioBlobsMultiLabelLightning',
+    # 'BioBlobsLightning',
+    # 'BioBlobsMultiLabelLightning',
     'MultiStageBioBlobsLightning',
     'MultiStageBioBlobsMultiLabelLightning',
     'create_wandb_logger',

@@ -14,6 +14,7 @@ import time
 
 
 def create_dataloader(dataset, batch_size=128, num_workers=0, shuffle=True):
+    logger.info(f"Creating dataloader with batch_size={batch_size}, num_workers={num_workers}, shuffle={shuffle}")
     return DataLoader(
         dataset,
         num_workers=num_workers,
