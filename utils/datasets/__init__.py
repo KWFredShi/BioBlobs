@@ -1,15 +1,22 @@
 """Dataset utilities for BioBlobs."""
 
+# Import commonly used functions by default
 from .proteinshake_dataset import get_dataset, create_dataloader
-from .go_dataset import GODataset, create_go_dataloader
-from .hard_partition_datasets import get_hard_partition_dataset
-from .download_dataset import download_and_prepare_dataset
+from .go_dataset import ProteinMultiLabelDataset
+from .download_dataset import download_data
+from .visualization import protein_to_pdb
+
+# Note: hard_partition_datasets is not imported by default because it loads
+# data files at module level. Import explicitly if needed:
+# from utils.datasets.hard_partition_datasets import get_partitions, scop, louvain
 
 __all__ = [
     'get_dataset',
     'create_dataloader',
-    'GODataset',
-    'create_go_dataloader',
-    'get_hard_partition_dataset',
-    'download_and_prepare_dataset',
+    'ProteinMultiLabelDataset',
+    'download_data',
+    'protein_to_pdb',
+    # 'get_partitions',  # Available via explicit import
+    # 'scop',            # Available via explicit import
+    # 'louvain',         # Available via explicit import
 ]

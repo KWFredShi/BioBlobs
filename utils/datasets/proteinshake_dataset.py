@@ -9,6 +9,7 @@ import torch_cluster
 from torch_geometric.loader import DataLoader
 from ..features import _normalize, _rbf
 from loguru import logger
+import time
 
 
 
@@ -535,9 +536,10 @@ def load_from_pdb_csv_structure(cfg):
         cache_file = cache_dir / f"{split}_{split_name}_structures.pt"
         if cache_file.exists() and not test_mode:
             logger.info(f"Loading {split_name} from cache ({cache_file})")
-            split_structures = torch.load(cache_file)
+            start_time = time.time()
+            split_structures = torch.load(cache_file, map_location='cpu', weights_only=False, mmap=True)
             structures[split_name] = split_structures
-            logger.info(f"  {split_name}: {len(split_structures)} structures loaded from cache")
+            logger.info(f"  {split_name}: {len(split_structures)} structures loaded from cache in {time.time() - start_time:.2f} seconds")
             continue  # Skip PDB parsing
 
         split_structures = []
@@ -666,8 +668,11 @@ def get_dataset(cfg):
         labels_file = base_path / "labels.csv"
         token_maps_file = base_path / "token_maps.json"
 
-        # If not exists or token_maps missing, run integrated download
-        if not (pdb_dir.exists() and split_dir.exists() and labels_file.exists() and token_maps_file.exists()):
+        # Check if pdb directory has files (not just exists)
+        pdb_has_files = pdb_dir.exists() and any(pdb_dir.iterdir())
+        
+        # If not exists or token_maps missing or pdb directory is empty, run integrated download
+        if not (pdb_has_files and split_dir.exists() and labels_file.exists() and token_maps_file.exists()):
             logger.warning(f"PDB+CSV structure not found or incomplete at {base_path}, creating it now...")
             download_and_prepare_ec_dataset(cfg)
         else:

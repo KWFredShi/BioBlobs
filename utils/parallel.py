@@ -15,7 +15,7 @@ def _save_single_protein(args):
     Returns:
         Tuple of (protein_id, success, error_msg)
     """
-    from utils.visualization import protein_to_pdb
+    from utils.datasets.visualization import protein_to_pdb
     from pathlib import Path
     
     protein, pdb_filepath, protein_id = args

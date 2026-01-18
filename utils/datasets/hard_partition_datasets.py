@@ -9,7 +9,7 @@ import networkx as nx
 from Bio.PDB import PDBParser
 from torch_geometric.utils import to_networkx
 
-from proteinshake_dataset import get_dataset, create_dataloader
+from .proteinshake_dataset import get_dataset, create_dataloader
 
 DATASETS = ['ec']
 ALGOS = ['louvain', 'scop']

@@ -6,7 +6,7 @@ from proteinshake.tasks import EnzymeClassTask, StructuralClassTask, ProteinFami
 from tqdm import tqdm
 from loguru import logger
 
-from visualization import protein_to_pdb
+from .visualization import protein_to_pdb
 
 
 def download_data(cfg = None, test_mode=False):

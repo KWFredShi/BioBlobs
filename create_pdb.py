@@ -7,7 +7,7 @@ Usage:
 """
 
 from proteinshake.tasks import EnzymeClassTask, GeneOntologyTask, StructuralClassTask
-from utils.visualization import protein_to_pdb
+from utils.datasets import protein_to_pdb
 import os
 import argparse
 from tqdm import tqdm
