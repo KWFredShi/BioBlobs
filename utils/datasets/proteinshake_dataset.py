@@ -12,9 +12,10 @@ from loguru import logger
 import time
 
 
-
 def create_dataloader(dataset, batch_size=128, num_workers=0, shuffle=True):
-    logger.info(f"Creating dataloader with batch_size={batch_size}, num_workers={num_workers}, shuffle={shuffle}")
+    logger.info(
+        f"Creating dataloader with batch_size={batch_size}, num_workers={num_workers}, shuffle={shuffle}"
+    )
     return DataLoader(
         dataset,
         num_workers=num_workers,
@@ -47,21 +48,24 @@ class ProteinClassificationDataset(data.Dataset):
         self,
         data_list,
         num_classes=None,
-        num_positional_embeddings=16,
-        edge_types="knn_30",
-        num_rbf=16,
-        device="cpu",
+        cfg=None,
     ):
         super(ProteinClassificationDataset, self).__init__()
 
         self.data_list = data_list
-        self.edge_types = edge_types
-        self.edge_method, self.edge_value = self._parse_edge_types(edge_types)
-        self.num_rbf = num_rbf
-        self.num_positional_embeddings = num_positional_embeddings
-        self.device = device
         self.node_counts = [len(e["seq"]) for e in data_list]
         self.num_classes = num_classes or self._infer_num_classes(data_list)
+
+        # Extract configuration
+        if cfg is None:
+            raise ValueError("cfg cannot be None")
+        self.encoder = cfg.get("encoder", "gvp")
+        self.edge_types = cfg.get("edge_types", "knn_30")
+        self.num_rbf = cfg.get("num_rbf", 16)
+        self.num_positional_embeddings = cfg.get("num_positional_embeddings", 16)
+        self.device = cfg.get("device", "cpu")
+
+        self.edge_method, self.edge_value = self._parse_edge_types(self.edge_types)
 
         self.letter_to_num = {
             "C": 4,
@@ -124,9 +128,18 @@ class ProteinClassificationDataset(data.Dataset):
         return len(self.data_list)
 
     def __getitem__(self, i):
-        return self._featurize_as_graph(self.data_list[i])
+        if self.encoder == "gvp":
+            return self._featurize_as_graph_gvp(self.data_list[i])
+        elif self.encoder == "gearnet":
+            raise NotImplementedError("GearNet encoder is not yet implemented")
+        elif self.encoder == "esm":
+            raise NotImplementedError("ESM encoder is not yet implemented")
+        else:
+            raise ValueError(
+                f"Unknown encoder: {self.encoder}. Supported encoders: 'gvp', 'gearnet', 'esm'"
+            )
 
-    def _featurize_as_graph(self, protein):
+    def _featurize_as_graph_gvp(self, protein):
         name = protein["name"]
         with torch.no_grad():
             coords = torch.as_tensor(
@@ -196,7 +209,7 @@ class ProteinClassificationDataset(data.Dataset):
             edge_index=edge_index,
             mask=mask,
             y=y,
-        )  
+        )
         return data
 
     def _dihedrals(self, X, eps=1e-7):
@@ -256,8 +269,6 @@ class ProteinClassificationDataset(data.Dataset):
         return vec
 
 
-
-
 def download_and_prepare_ec_dataset(cfg):
     """Integrate download_dataset.py workflow into get_dataset().
 
@@ -291,7 +302,9 @@ def download_and_prepare_ec_dataset(cfg):
     split_similarity_threshold = cfg.split_similarity_threshold
     test_mode = cfg.get("test_mode", False)
 
-    logger.info(f"Downloading and preparing EC dataset (split={split}, threshold={split_similarity_threshold})")
+    logger.info(
+        f"Downloading and preparing EC dataset (split={split}, threshold={split_similarity_threshold})"
+    )
 
     output_dir = Path(data_dir) / "ec_proteinshake"
     pdb_dir = output_dir / "pdb"
@@ -314,7 +327,9 @@ def download_and_prepare_ec_dataset(cfg):
     val_index = task.val_index
     test_index = task.test_index
 
-    logger.info(f"Dataset loaded: {task.size} proteins (train={len(train_index)}, val={len(val_index)}, test={len(test_index)})")
+    logger.info(
+        f"Dataset loaded: {task.size} proteins (train={len(train_index)}, val={len(val_index)}, test={len(test_index)})"
+    )
 
     # Extract num_workers from config
     preprocessing = cfg.get("preprocessing", {})
@@ -323,32 +338,25 @@ def download_and_prepare_ec_dataset(cfg):
     else:  # Regular dict or missing
         num_workers = getattr(preprocessing, "num_workers", 8) if preprocessing else 8
 
-    # Process proteins and save PDB files
+    # Process proteins and prepare metadata/tasks
     protein_generator = dataset.proteins(resolution="atom")
     
-    # Step 1: Collect proteins into list (necessary for parallel processing)
-    logger.info("Loading proteins from ProteinShake...")
-    proteins_list = []
+    all_labels = {}  # pdb_id -> full EC string (e.g., "1.2.3.4")
+    split_assignments = {}  # pdb_id -> split_name
+    tasks = []
+
+    logger.info("Loading proteins from ProteinShake and preparing tasks...")
     for idx, protein in enumerate(tqdm(protein_generator, desc="Loading proteins")):
         if test_mode and idx >= 100:
             logger.warning("TEST MODE: Limiting to 100 proteins")
             break
-        proteins_list.append((idx, protein))
-    
-    logger.info(f"Loaded {len(proteins_list)} proteins")
-    
-    # Step 2: Prepare metadata (must be done sequentially to maintain order)
-    all_labels = {}  # pdb_id -> full EC string (e.g., "1.2.3.4")
-    split_assignments = {}  # pdb_id -> split_name
-    tasks = []
-    
-    for idx, protein in proteins_list:
-        protein_id = protein["protein"]["ID"].lower()
         
+        protein_id = protein["protein"]["ID"].lower()
+
         # Extract full EC label string
         label_value = protein["protein"]["EC"]
         all_labels[protein_id] = label_value
-        
+
         # Determine split
         if idx in train_index:
             split_name = "train"
@@ -358,28 +366,31 @@ def download_and_prepare_ec_dataset(cfg):
             split_name = "test"
         else:
             continue
-        
+
         split_assignments[protein_id] = split_name
-        
+
         # Prepare task for parallel PDB saving
         pdb_filepath = pdb_dir / f"{protein_id}.pdb"
         tasks.append((protein, pdb_filepath, protein_id))
     
+    logger.info(f"Loaded {len(all_labels)} proteins, prepared {len(tasks)} tasks")
+
     # Step 3: Save PDB files in parallel
     from concurrent.futures import ProcessPoolExecutor, as_completed
     from ..parallel import _save_single_protein
-    
+
     if num_workers > 1 and len(tasks) > 1:
         logger.info(f"Saving PDB files using {num_workers} workers...")
         failed_saves = []
-        
+
         with ProcessPoolExecutor(max_workers=num_workers) as executor:
-            futures = {executor.submit(_save_single_protein, task): task[2] 
-                      for task in tasks}
-            
-            for future in tqdm(as_completed(futures), 
-                             total=len(futures), 
-                             desc="Saving PDB files"):
+            futures = {
+                executor.submit(_save_single_protein, task): task[2] for task in tasks
+            }
+
+            for future in tqdm(
+                as_completed(futures), total=len(futures), desc="Saving PDB files"
+            ):
                 protein_id = futures[future]
                 try:
                     pid, success, error = future.result()
@@ -387,7 +398,7 @@ def download_and_prepare_ec_dataset(cfg):
                         failed_saves.append((pid, error))
                 except Exception as e:
                     failed_saves.append((protein_id, str(e)))
-        
+
         if failed_saves:
             logger.warning(f"{len(failed_saves)} proteins failed to save:")
             for pid, error in failed_saves[:5]:  # Show first 5 errors
@@ -397,14 +408,14 @@ def download_and_prepare_ec_dataset(cfg):
         logger.info("Saving PDB files sequentially...")
         for task in tqdm(tasks, desc="Saving PDB files"):
             _save_single_protein(task)
-    
+
     logger.info(f"Saved {len(all_labels)} PDB files to {pdb_dir}")
 
     # Pre-compute token maps for all 4 EC levels
     logger.info("Computing token maps for all 4 EC levels...")
     all_ec_labels = set(all_labels.values())
     token_maps = {}
-    
+
     for level in range(4):
         # Extract labels at this level
         level_labels = set()
@@ -412,14 +423,16 @@ def download_and_prepare_ec_dataset(cfg):
             ec_parts = ec.split(".")
             if len(ec_parts) > level:
                 level_labels.add(ec_parts[level])
-        
+
         # Create token map: label -> integer
-        token_maps[level + 1] = {label: idx for idx, label in enumerate(sorted(level_labels))}
+        token_maps[level + 1] = {
+            label: idx for idx, label in enumerate(sorted(level_labels))
+        }
         logger.info(f"  Level {level + 1}: {len(token_maps[level + 1])} classes")
-    
+
     # Save token maps to JSON
     token_map_file = output_dir / "token_maps.json"
-    with open(token_map_file, 'w') as f:
+    with open(token_map_file, "w") as f:
         json.dump(token_maps, f, indent=2)
 
     # Create labels.csv with full EC strings
@@ -429,7 +442,9 @@ def download_and_prepare_ec_dataset(cfg):
 
     labels_csv = output_dir / "labels.csv"
     labels_df.to_csv(labels_csv, index=False)
-    logger.info(f"Saved labels.csv ({len(labels_df)} proteins) and token_maps.json ({len(token_maps)} levels)")
+    logger.info(
+        f"Saved labels.csv ({len(labels_df)} proteins) and token_maps.json ({len(token_maps)} levels)"
+    )
 
     # Create split CSVs
     for split_name in ["train", "val", "test"]:
@@ -482,31 +497,38 @@ def load_from_pdb_csv_structure(cfg):
     ec_level = cfg.get("ec_level", 1)  # Default to level 1
     edge_types = cfg.edge_types
     test_mode = cfg.get("test_mode", False)
-    
+    split_similarity_threshold = cfg.get("split_similarity_threshold", 0.7)
+
     # Extract preprocessing parameters with defaults
     preprocessing = cfg.get("preprocessing", {})
     if hasattr(preprocessing, "get"):  # DictConfig
         min_completion = preprocessing.get("min_backbone_completion", 0.95)
         num_workers = preprocessing.get("num_workers", 4)
     else:  # Regular dict or missing
-        min_completion = getattr(preprocessing, "min_backbone_completion", 0.95) if preprocessing else 0.95
+        min_completion = (
+            getattr(preprocessing, "min_backbone_completion", 0.95)
+            if preprocessing
+            else 0.95
+        )
         num_workers = getattr(preprocessing, "num_workers", 4) if preprocessing else 4
 
-    logger.info(f"Loading {dataset_name} dataset from PDB+CSV structure (split={split}, EC_level={ec_level}, workers={num_workers}, min_completion={min_completion})")
+    logger.info(
+        f"Loading {dataset_name} dataset from PDB+CSV structure (split={split}, EC_level={ec_level}, workers={num_workers}, min_completion={min_completion})"
+    )
 
     base_path = Path(data_dir) / "ec_proteinshake"
     pdb_dir = base_path / "pdb"
     split_dir = base_path / split
-    
+
     # Create cache directory
     cache_dir = base_path / "cache"
     cache_dir.mkdir(exist_ok=True)
 
     # Load token maps
     token_maps_file = base_path / "token_maps.json"
-    with open(token_maps_file, 'r') as f:
+    with open(token_maps_file, "r") as f:
         token_maps = json.load(f)
-    
+
     token_map = token_maps[str(ec_level)]
     num_classes = len(token_map)
     logger.info(f"Loaded token map for EC level {ec_level}: {num_classes} classes")
@@ -514,7 +536,7 @@ def load_from_pdb_csv_structure(cfg):
     # Load labels (full EC strings) - keep as strings for now
     labels_df = pd.read_csv(base_path / "labels.csv")
     ec_string_map = {}  # pdb_id -> full EC string
-    
+
     for _, row in labels_df.iterrows():
         pdb_id = row["pdb_id"]
         ec_full = row["label"]
@@ -530,17 +552,26 @@ def load_from_pdb_csv_structure(cfg):
 
         if test_mode:
             pdb_ids = pdb_ids[:10]  # Limit for testing
-            logger.warning(f"TEST MODE: Limiting {split_name} to {len(pdb_ids)} samples")
+            logger.warning(
+                f"TEST MODE: Limiting {split_name} to {len(pdb_ids)} samples"
+            )
 
         # Check cache first (skip in test_mode to ensure fresh data for testing)
         # Cache stores full EC strings, so it's reusable across all EC levels
-        cache_file = cache_dir / f"{split}_{split_name}_structures.pt"
+        cache_file = (
+            cache_dir
+            / f"{split}_{split_name}_{edge_types}_{split_similarity_threshold}_cache.pt"
+        )
         if cache_file.exists() and not test_mode:
             logger.info(f"Loading {split_name} from cache ({cache_file})")
             start_time = time.time()
-            split_structures = torch.load(cache_file, map_location='cpu', weights_only=False, mmap=True)
+            split_structures = torch.load(
+                cache_file, map_location="cpu", weights_only=False, mmap=True
+            )
             structures[split_name] = split_structures
-            logger.info(f"  {split_name}: {len(split_structures)} structures loaded from cache in {time.time() - start_time:.2f} seconds")
+            logger.info(
+                f"  {split_name}: {len(split_structures)} structures loaded from cache in {time.time() - start_time:.2f} seconds"
+            )
             continue  # Skip PDB parsing
 
         split_structures = []
@@ -559,12 +590,16 @@ def load_from_pdb_csv_structure(cfg):
         # Process PDB files in parallel
         if num_workers > 1 and len(tasks) > 1:
             with ProcessPoolExecutor(max_workers=num_workers) as executor:
-                futures = {executor.submit(_process_single_pdb, task): task[0] 
-                          for task in tasks}
-                
-                for future in tqdm(as_completed(futures), 
-                                 total=len(futures), 
-                                 desc=f"Loading {split_name}"):
+                futures = {
+                    executor.submit(_process_single_pdb, task): task[0]
+                    for task in tasks
+                }
+
+                for future in tqdm(
+                    as_completed(futures),
+                    total=len(futures),
+                    desc=f"Loading {split_name}",
+                ):
                     pdb_id = futures[future]
                     try:
                         structure, error = future.result()
@@ -590,8 +625,10 @@ def load_from_pdb_csv_structure(cfg):
                         logger.debug(f"Skipped {pdb_id}: {error}")
 
         structures[split_name] = split_structures
-        logger.info(f"{split_name}: {len(split_structures)} structures loaded ({skipped} skipped)")
-        
+        logger.info(
+            f"{split_name}: {len(split_structures)} structures loaded ({skipped} skipped)"
+        )
+
         # Save to cache (skip in test_mode to avoid polluting cache)
         if not test_mode:
             logger.info(f"Saving {split_name} to cache...")
@@ -603,30 +640,36 @@ def load_from_pdb_csv_structure(cfg):
         for structure in structures[split_name]:
             ec_full = structure["ec_string"]
             ec_parts = ec_full.split(".")
-            
+
             if len(ec_parts) > ec_level - 1:
                 ec_level_value = ec_parts[ec_level - 1]
                 if ec_level_value in token_map:
                     structure["label"] = token_map[ec_level_value]
                 else:
-                    logger.warning(f"EC level {ec_level} value '{ec_level_value}' not in token_map for {structure['name']}")
+                    logger.warning(
+                        f"EC level {ec_level} value '{ec_level_value}' not in token_map for {structure['name']}"
+                    )
                     structure["label"] = 0  # Default to 0 if not found
             else:
-                logger.warning(f"EC string '{ec_full}' has fewer than {ec_level} levels for {structure['name']}")
+                logger.warning(
+                    f"EC string '{ec_full}' has fewer than {ec_level} levels for {structure['name']}"
+                )
                 structure["label"] = 0  # Default to 0 if not enough levels
 
     # Create datasets using existing ProteinClassificationDataset
     train_dataset = ProteinClassificationDataset(
-        structures["train"], num_classes=num_classes, edge_types=edge_types
+        structures["train"], num_classes=num_classes, cfg=cfg
     )
     val_dataset = ProteinClassificationDataset(
-        structures["val"], num_classes=num_classes, edge_types=edge_types
+        structures["val"], num_classes=num_classes, cfg=cfg
     )
     test_dataset = ProteinClassificationDataset(
-        structures["test"], num_classes=num_classes, edge_types=edge_types
+        structures["test"], num_classes=num_classes, cfg=cfg
     )
 
-    logger.success(f"Datasets created: train={len(train_dataset)}, val={len(val_dataset)}, test={len(test_dataset)}")
+    logger.success(
+        f"Datasets created: train={len(train_dataset)}, val={len(val_dataset)}, test={len(test_dataset)}"
+    )
 
     return train_dataset, val_dataset, test_dataset, num_classes
 
@@ -671,10 +714,17 @@ def get_dataset(cfg):
 
         # Check if pdb directory has files (not just exists)
         pdb_has_files = pdb_dir.exists() and any(pdb_dir.iterdir())
-        
+
         # If not exists or token_maps missing or pdb directory is empty, run integrated download
-        if not (pdb_has_files and split_dir.exists() and labels_file.exists() and token_maps_file.exists()):
-            logger.warning(f"PDB+CSV structure not found or incomplete at {base_path}, creating it now...")
+        if not (
+            pdb_has_files
+            and split_dir.exists()
+            and labels_file.exists()
+            and token_maps_file.exists()
+        ):
+            logger.warning(
+                f"PDB+CSV structure not found or incomplete at {base_path}, creating it now..."
+            )
             download_and_prepare_ec_dataset(cfg)
         else:
             logger.info(f"Found existing PDB+CSV structure at {base_path}")

@@ -1,5 +1,9 @@
 defaults:
   - datasets: ec
+  - encoders: gvp
+  - partitioners: none  # Disabled for simple validation
+  - codebooks: none     # Disabled for simple validation
+  - decoders: mlp
   - _self_
 
 # Hydra configuration
@@ -9,6 +13,9 @@ hydra:
   run:
     dir: ./outputs/develop/${now:%Y-%m-%d_%H-%M-%S}
   output_subdir: null
+
+# Pooling strategy when partitioner is disabled
+pooling: mean
 
 train:
   batch_size: 128

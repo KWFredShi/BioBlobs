@@ -60,8 +60,6 @@ def main(cfg: DictConfig):
         test_dataset, cfg.train.batch_size, cfg.train.num_workers, shuffle=False
     )
 
-    a = 1
-    torch.save(a, "a.pt")
 
     return
 

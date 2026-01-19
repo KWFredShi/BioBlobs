@@ -1,5 +1,5 @@
 dataset_name: ec
-split: structure
+split: random
 split_similarity_threshold: 0.7
 data_dir: /home/wangx86/ongoing/BioBlobs/data  #absolute path
 test_mode: false  
@@ -18,3 +18,5 @@ preprocessing:
 # GVP encoder params (usually not changed)
 num_rbf: 16
 num_positional_embeddings: 16
+
+device: cuda
