@@ -10,7 +10,7 @@ import torch.nn as nn
 from typing import Tuple, Optional, List
 
 # Import GVP components
-from modules.encoders.gvp import GVP, GVPConvLayer, LayerNorm
+from bioblobs.modules.encoders.gvp import GVP, GVPConvLayer, LayerNorm
 from .base_encoder import ProteinEncoder
 
 

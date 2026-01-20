@@ -12,7 +12,7 @@ from omegaconf import DictConfig
 from hydra.utils import instantiate
 from typing import Tuple, List
 
-from modules.pipeline_ops import EncoderOp, PoolingOp, DecoderOp, PartitionerOp, CodebookOp
+from bioblobs.modules.pipeline_ops import EncoderOp, PoolingOp, DecoderOp, PartitionerOp, CodebookOp
 
 
 class BioBlobsFramework(nn.Module):
@@ -147,13 +147,12 @@ class BioBlobsFramework(nn.Module):
             print(f"Partitioner: {type(self.partitioner).__name__} (enabled)")
         else:
             print("Partitioner: Disabled")
-            print(f"  - Using pooling: {self.pooling}")
         
         if self.codebook is not None:
             print(f"Codebook: {type(self.codebook).__name__} (enabled)")
         else:
             print("Codebook: Disabled")
-        
+        print(f"  - Using pooling: {self.pooling}")
         print(f"Decoder: {type(self.decoder).__name__}")
         print(f"  - Num classes: {self.num_classes}")
         
@@ -209,35 +208,6 @@ class BioBlobsFramework(nn.Module):
             loss: Cross-entropy loss
         """
         return F.cross_entropy(logits, labels)
-    
-    def compute_total_loss(
-        self, logits: torch.Tensor, labels: torch.Tensor, extra: dict
-    ) -> Tuple[torch.Tensor, dict]:
-        """
-        Compute total loss with VQ, coverage, and cardinality components.
-        
-        Args:
-            logits: Classification logits [batch_size, num_classes]
-            labels: Ground truth labels [batch_size]
-            extra: Extra outputs from forward pass
-            
-        Returns:
-            total_loss: Aggregated loss
-            metrics: Dict of scalar metrics for logging
-        """
-        # Base classification loss
-        loss_cls = self.compute_cross_entropy_loss(logits, labels)
-        
-        # TODO: Add VQ, coverage, and cardinality losses when components are enabled
-        # For now, just return classification loss
-        total_loss = loss_cls
-        
-        metrics = {
-            "loss/total": float(total_loss.detach().cpu()),
-            "loss/cls": float(loss_cls.detach().cpu()),
-        }
-        
-        return total_loss, metrics
     
     def predict_with_proba(self, batch_data) -> Tuple[torch.Tensor, torch.Tensor]:
         """

@@ -4,8 +4,8 @@ import torch.nn as nn
 from typing import Dict, Optional
 from omegaconf import DictConfig
 from bioblobs_model import BioBlobsModel
-from utils.analysis import dataset_inter_results
-from utils.fmax_metric import FMaxMetric
+from bioblobs.analysis import dataset_inter_results
+from bioblobs.fmax_metric import FMaxMetric
 
 
 class BioBlobsTrainingCodebookModule(pl.LightningModule):

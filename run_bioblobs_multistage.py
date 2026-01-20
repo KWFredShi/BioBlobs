@@ -13,11 +13,11 @@ import wandb
 from hydra.utils import to_absolute_path
 
 # Data utilities
-from utils.datasets import get_dataset, create_dataloader
-from utils.utils import set_seed
+from bioblobs.datasets import get_dataset, create_dataloader
+from bioblobs.utils import set_seed
 
 # Model classes
-from utils.training import (
+from bioblobs.training import (
     MultiStageBioBlobsLightning,
     create_wandb_logger,
     create_trainer,
@@ -26,7 +26,7 @@ from utils.training import (
 )
 
 # Checkpoint utilities
-from utils.save_checkpoints import create_checkpoint_callback, save_final_summary
+from bioblobs.save_checkpoints import create_checkpoint_callback, save_final_summary
 
 
 @hydra.main(version_base="1.1", config_path="conf", config_name="develop")

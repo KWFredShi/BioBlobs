@@ -1,12 +1,12 @@
 import pytorch_lightning as pl
 from bioblobs_model import BioBlobsModel
-from utils.lr_schedule import get_cosine_schedule_with_warmup
-from utils.fmax_metric import FMaxMetric
+from bioblobs.lr_schedule import get_cosine_schedule_with_warmup
+from bioblobs.fmax_metric import FMaxMetric
 import torch
 import torch.nn as nn
 from typing import Dict, Optional
 from omegaconf import DictConfig
-from utils.analysis import (
+from bioblobs.analysis import (
     dataset_inter_results,
 )
 

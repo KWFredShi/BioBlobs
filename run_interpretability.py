@@ -16,8 +16,8 @@ import torch
 from pathlib import Path
 import json
 
-from utils.datasets import get_dataset, create_dataloader
-from utils.analysis import (
+from bioblobs.datasets import get_dataset, create_dataloader
+from bioblobs.analysis import (
     dataset_inter_results,
     save_interpretability_results,
     print_interpretability_summary,

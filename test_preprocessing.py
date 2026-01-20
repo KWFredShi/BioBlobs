@@ -11,7 +11,7 @@ This script validates the new preprocessing pipeline:
 
 import hydra
 from omegaconf import DictConfig
-from utils.datasets import get_dataset, create_dataloader
+from bioblobs.datasets import get_dataset, create_dataloader
 from pathlib import Path
 import pandas as pd
 import json

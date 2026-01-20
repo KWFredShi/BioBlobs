@@ -83,10 +83,10 @@ def test_framework(cfg: DictConfig):
     print("\n1. Creating framework instance...")
     num_classes = 2  # Binary classification for testing
     framework = BioBlobsFramework(cfg, num_classes)
+    framework._print_pipeline_info()
     print(f"✓ Framework created successfully")
     
-    # Pipeline info is already printed by framework.__init__
-    return    
+    # Pipeline info is already printed by framework.__init__   
 
     # Create synthetic data
     print("\n2. Creating synthetic protein batch data...")
@@ -128,33 +128,23 @@ def test_framework(cfg: DictConfig):
     
     # Test predictions
     print("\n5. Testing predictions...")
-    predictions = framework.predict(batch_data)
-    probabilities = framework.predict_proba(batch_data)
-    
+    predictions, probabilities = framework.predict_with_proba(batch_data)
     print(f"   ✓ Predictions: {predictions}")
     print(f"   ✓ Probabilities shape: {probabilities.shape}")
     assert predictions.shape == (batch_size,), "Predictions shape mismatch!"
-    assert probabilities.shape == (batch_size, num_classes), "Probabilities shape mismatch!"
-    
-    # Verify probabilities sum to 1
-    prob_sums = probabilities.sum(dim=-1)
-    print(f"   ✓ Probability sums: {prob_sums} (should be ~1.0)")
-    
+    assert probabilities.shape == (batch_size, num_classes), "Probabilities shape mismatch!"    
     # Test loss computation
     print("\n6. Testing loss computation...")
     labels = torch.randint(0, num_classes, (batch_size,))
-    loss = framework.compute_loss(logits, labels)
-    total_loss, metrics = framework.compute_total_loss(logits, labels, extra)
+    loss = framework.compute_cross_entropy_loss(logits, labels)
     
     print(f"   ✓ Loss: {loss.item():.4f}")
-    print(f"   ✓ Total loss: {total_loss.item():.4f}")
-    print(f"   ✓ Metrics: {metrics}")
     
     # Test backward pass
     print("\n7. Testing backward pass...")
     framework.train()
     logits, extra = framework(batch_data)
-    loss = framework.compute_loss(logits, labels)
+    loss = framework.compute_cross_entropy_loss(logits, labels)
     loss.backward()
     print(f"   ✓ Backward pass successful")
     

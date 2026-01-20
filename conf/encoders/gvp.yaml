@@ -1,4 +1,4 @@
-_target_: modules.encoders.gvp_encoder.GVP_encoder
+_target_: bioblobs.modules.encoders.gvp_encoder.GVP_encoder
 node_in_dim: [6, 3]
 node_h_dim: [100, 16]
 edge_in_dim: [32, 1]
