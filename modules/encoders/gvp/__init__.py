@@ -372,6 +372,3 @@ class GVPConvLayer(nn.Module):
             x_[0][node_mask], x_[1][node_mask] = x[0], x[1]
             x = x_
         return x
-
-# Import GVP_encoder after all base classes are defined to avoid circular imports
-from .gvp_encoder import GVP_encoder

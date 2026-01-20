@@ -1,6 +1,15 @@
 # BioBlobs Modular Components
 
-This directory contains the modular components for the BioBlobs framework, organized by functionality.
+This directory contains the modular components for the BioBlobs framework with a **pipeline architecture**, organized by functionality.
+
+## Architecture Overview
+
+The framework uses a **pipeline** built at initialization based on enabled components:
+
+- **Simple Pipeline**: `Encoder → Pooling → Decoder`
+- **Full Pipeline**: `Encoder → Partitioner → Codebook → Decoder`
+
+All components communicate via `batch_data` objects, allowing flexible encoder types.
 
 ## Directory Structure
 
@@ -24,16 +33,19 @@ modules/
 
 ### Encoders
 
-Encoders process protein graph data (nodes, edges) and produce node-level feature representations.
+Encoders process protein graph data and produce node-level feature representations.
 
 **Base Interface (`ProteinEncoder`):**
-- `forward(h_V, edge_index, h_E, seq=None)` → node_features
+- `forward(batch_data)` → batch_data (with node_features added)
 - `get_output_dim()` → int
+- `get_required_features()` → List[str]
+- `_validate_batch_data(batch_data)` → raises AttributeError if features missing
 
 **Available Encoders:**
 - **GVP_encoder**: Geometric Vector Perceptron encoder for protein structures
-  - Handles both scalar and vector features
+  - Handles both scalar and vector features  
   - Respects SE(3) equivariance
+  - Required features: `['node_s', 'node_v', 'edge_index', 'edge_s', 'edge_v', 'batch']`
   - Configurable via `conf/encoders/gvp.yaml`
 
 ### Decoders
@@ -51,10 +63,35 @@ Decoders take graph-level or cluster-level features and produce classification l
 
 ## Usage
 
-Components are instantiated via Hydra configs in the `conf/` directory.
+Components are instantiated via Hydra configs and assembled into a pipeline.
 
-### Example: GVP Encoder
+### Example: Creating Framework
 
+```python
+from bioblobs_framework import BioBlobsFramework
+from torch_geometric.data import Data, Batch
+import torch
+
+# Create framework (pipeline built automatically)
+framework = BioBlobsFramework(cfg, num_classes=2)
+
+# Create batch_data with required features
+data = Data(
+    node_s=torch.randn(100, 6),       # GVP scalar node features
+    node_v=torch.randn(100, 3, 3),    # GVP vector node features
+    edge_index=torch.randint(0, 100, (2, 300)),
+    edge_s=torch.randn(300, 32),      # GVP scalar edge features
+    edge_v=torch.randn(300, 1, 3),    # GVP vector edge features
+)
+batch_data = Batch.from_data_list([data])
+
+# Forward pass through pipeline
+logits, extra = framework(batch_data)
+```
+
+### Configuration Files
+
+**GVP Encoder:**
 ```yaml
 # conf/encoders/gvp.yaml
 _target_: modules.encoders.gvp_encoder.GVP_encoder
@@ -67,8 +104,7 @@ drop_rate: 0.1
 seq_in: false
 ```
 
-### Example: MLP Decoder
-
+**MLP Decoder:**
 ```yaml
 # conf/decoders/mlp.yaml
 _target_: modules.decoders.mlp_decoder.MLPDecoder
@@ -92,15 +128,31 @@ Example:
 ```python
 from .base_encoder import ProteinEncoder
 import torch.nn as nn
+from typing import List
 
 class MyEncoder(ProteinEncoder):
     def __init__(self, ...):
         super().__init__()
         # Your encoder architecture
+    
+    def get_required_features(self) -> List[str]:
+        """Define what your encoder needs from batch_data."""
+        return ['my_feature1', 'my_feature2', 'batch']
         
-    def forward(self, h_V, edge_index, h_E, seq=None):
-        # Encode protein graph
-        return node_features
+    def forward(self, batch_data):
+        """Extract features, encode, add node_features to batch_data."""
+        self._validate_batch_data(batch_data)  # Validate features
+        
+        # Extract encoder-specific features
+        feat1 = batch_data.my_feature1
+        feat2 = batch_data.my_feature2
+        
+        # Encode
+        node_features = self._encode(feat1, feat2)
+        
+        # Add to batch_data
+        batch_data.node_features = node_features
+        return batch_data
     
     def get_output_dim(self):
         return self.output_dim
@@ -114,6 +166,18 @@ class MyEncoder(ProteinEncoder):
 4. Create config `conf/decoders/my_decoder.yaml`
 5. Update `modules/decoders/__init__.py`
 
+## Pipeline Operations
+
+The framework uses callable pipeline operations defined in `modules/pipeline_ops.py`:
+
+- **EncoderOp**: Executes encoder, adds `node_features` to batch_data
+- **PoolingOp**: Pools node features to graph level, adds `graph_features`
+- **DecoderOp**: Decodes graph features to logits
+- **PartitionerOp**: (stub) For hierarchical partitioning
+- **CodebookOp**: (stub) For vector quantization
+
+Each operation has signature: `(batch_data, extra) → (result, extra)`
+
 ## Testing
 
 Run the framework validation test:
@@ -124,8 +188,10 @@ python test_modular_framework.py
 
 This will:
 - Instantiate components via Hydra configs
-- Test the simple path (encoder → pooling → decoder)
-- Verify forward pass and predictions
+- Build pipeline automatically
+- Test forward pass with batch_data objects
+- Verify feature validation
+- Test predictions, loss, and backward pass
 - Report parameter counts
 
 ## Configuration

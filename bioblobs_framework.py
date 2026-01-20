@@ -2,7 +2,7 @@
 Modular BioBlobs Framework
 
 A flexible framework orchestrating protein encoders, partitioners, codebooks, and decoders
-for protein structure classification tasks.
+for protein structure classification tasks using a pipeline architecture.
 """
 
 import torch
@@ -10,13 +10,15 @@ import torch.nn as nn
 import torch.nn.functional as F
 from omegaconf import DictConfig
 from hydra.utils import instantiate
-from typing import Optional, Tuple
-from torch_scatter import scatter_mean, scatter_sum, scatter_max
+from typing import Tuple, List
+
+from modules.pipeline_ops import EncoderOp, PoolingOp, DecoderOp, PartitionerOp, CodebookOp
 
 
 class BioBlobsFramework(nn.Module):
     """
-    Modular framework orchestrating encoder, partitioner, codebook, and decoder.
+    Modular framework orchestrating encoder, partitioner, codebook, and decoder
+    using a pipeline architecture.
     
     Components can be swapped via configuration:
     - Encoder: GVP, ESM, GearNet (via Hydra instantiate)
@@ -24,16 +26,18 @@ class BioBlobsFramework(nn.Module):
     - Codebook: Optional (can be disabled)
     - Decoder: MLP or other architectures
     
-    Simple path (no partitioner/codebook):
+    Simple pipeline (no partitioner/codebook):
         encoder → pooling → decoder
-    
-    Full path (with partitioner and codebook):
+    When only partitioner is enabled:
+        encoder → partitioner → decoder
+    When both partitioner and codebook are enabled:
         encoder → partitioner → codebook → decoder
+    
     """
     
     def __init__(self, cfg: DictConfig, num_classes: int):
         """
-        Initialize framework from Hydra config.
+        Initialize framework from Hydra config and build processing pipeline.
         
         Args:
             cfg: Config with keys 'encoders', 'partitioners', 'codebooks', 'decoders'
@@ -47,9 +51,15 @@ class BioBlobsFramework(nn.Module):
         self.codebook = self._build_codebook(cfg.codebooks)
         self.decoder = self._build_decoder(cfg.decoders, num_classes)
         
-        # Pooling strategy when partitioner is disabled
+        # Store configuration
         self.pooling = cfg.get('pooling', 'mean')
         self.num_classes = num_classes
+        
+        # Build processing pipeline
+        self.pipeline = self._build_pipeline()
+        
+        # Print pipeline info
+        self._print_pipeline_info()
     
     def _build_partitioner(self, cfg):
         """
@@ -93,109 +103,101 @@ class BioBlobsFramework(nn.Module):
         input_dim = self.encoder.get_output_dim()
         return instantiate(cfg, input_dim=input_dim, num_classes=num_classes)
     
-    def forward(self, h_V, edge_index, h_E, seq=None, batch=None, return_importance=False):
+    def _build_pipeline(self) -> List:
         """
-        Forward pass through the framework.
+        Build processing pipeline based on enabled components.
         
-        Simple path (no partitioner/codebook):
-            encoder → pooling → decoder
+        Returns:
+            List of callable pipeline operations
+        """
+        pipeline = []
         
-        Full path (with partitioner and codebook):
-            encoder → partitioner → codebook → decoder
+        # 1. Encoder (always present)
+        pipeline.append(EncoderOp(self.encoder))
+        
+        # 2. Branch based on partitioner
+        if self.partitioner is not None:
+            # Full path: partitioner → [codebook] → decoder
+            pipeline.append(PartitionerOp(self.partitioner))
+            
+            if self.codebook is not None:
+                pipeline.append(CodebookOp(self.codebook))
+            
+            # TODO: Add cluster aggregation op before decoder
+            
+        else:
+            # Simple path: pooling → decoder
+            pipeline.append(PoolingOp(self.pooling))
+        
+        # 3. Decoder (always present)
+        pipeline.append(DecoderOp(self.decoder))
+        
+        return pipeline
+    
+    def _print_pipeline_info(self):
+        """Print pipeline configuration for debugging."""
+        print("\n" + "="*70)
+        print("BioBlobs Framework Pipeline")
+        print("="*70)
+        print(f"Encoder: {type(self.encoder).__name__}")
+        print(f"  - Output dim: {self.encoder.get_output_dim()}")
+        print(f"  - Required features: {self.encoder.get_required_features()}")
+        
+        if self.partitioner is not None:
+            print(f"Partitioner: {type(self.partitioner).__name__} (enabled)")
+        else:
+            print("Partitioner: Disabled")
+            print(f"  - Using pooling: {self.pooling}")
+        
+        if self.codebook is not None:
+            print(f"Codebook: {type(self.codebook).__name__} (enabled)")
+        else:
+            print("Codebook: Disabled")
+        
+        print(f"Decoder: {type(self.decoder).__name__}")
+        print(f"  - Num classes: {self.num_classes}")
+        
+        print(f"\nPipeline ({len(self.pipeline)} operations):")
+        for i, op in enumerate(self.pipeline, 1):
+            print(f"  {i}. {type(op).__name__}")
+        print("="*70 + "\n")
+    
+    def forward(self, batch_data):
+        """
+        Forward pass through the pipeline.
         
         Args:
-            h_V: Node features (scalar, vector) tuple
-            edge_index: Edge connectivity [2, num_edges]
-            h_E: Edge features (scalar, vector) tuple
-            seq: Optional sequence tensor
-            batch: Batch assignment vector
-            return_importance: Whether to return importance scores
+            batch_data: PyTorch Geometric Batch object with required features
+                       (depends on encoder type - see encoder.get_required_features())
             
         Returns:
             logits: Classification logits [batch_size, num_classes]
-            extra: Dict with additional outputs (assignment_matrix, etc.)
+            extra: Dict with auxiliary outputs
+        
+        Example:
+            >>> # For GVP encoder
+            >>> batch_data.node_s = torch.randn(100, 6)
+            >>> batch_data.node_v = torch.randn(100, 3, 3)
+            >>> batch_data.edge_s = torch.randn(300, 32)
+            >>> batch_data.edge_v = torch.randn(300, 1, 3)
+            >>> batch_data.edge_index = torch.randint(0, 100, (2, 300))
+            >>> batch_data.batch = torch.zeros(100, dtype=torch.long)
+            >>> logits, extra = framework(batch_data)
         """
-        # Encode protein graph to node features
-        node_features = self.encoder(h_V, edge_index, h_E, seq)
-        
-        # Handle batch indices
-        if batch is None:
-            batch = torch.zeros(
-                node_features.size(0), dtype=torch.long, device=node_features.device
-            )
-        
-        # Branch based on whether partitioner is enabled
-        if self.partitioner is not None:
-            # Full path: partitioner → codebook → decoder
-            logits, extra = self._forward_with_partitioner(
-                node_features, edge_index, batch, return_importance
-            )
-        else:
-            # Simple path: pooling → decoder
-            logits, extra = self._forward_simple(node_features, batch)
-        
-        return logits, extra
-    
-    def _forward_simple(self, node_features, batch):
-        """
-        Simple forward path without partitioner or codebook.
-        
-        Args:
-            node_features: Node features [num_nodes, feature_dim]
-            batch: Batch assignment vector
-            
-        Returns:
-            logits: Classification logits
-            extra: Empty dict
-        """
-        # Pool node features to graph level
-        graph_features = self._pool_nodes(node_features, batch)
-        
-        # Decode to class logits
-        logits = self.decoder(graph_features)
-        
+        # Initialize extra dict for auxiliary outputs
         extra = {}
+        
+        # Execute pipeline
+        result = batch_data
+        for operation in self.pipeline:
+            result, extra = operation(result, extra)
+        
+        # result is now logits after decoder
+        logits = result
+        
         return logits, extra
     
-    def _forward_with_partitioner(self, node_features, edge_index, batch, return_importance=False):
-        """
-        Full forward path with partitioner and optional codebook.
-        
-        Args:
-            node_features: Node features [num_nodes, feature_dim]
-            edge_index: Edge connectivity
-            batch: Batch assignment vector
-            return_importance: Whether to return importance scores
-            
-        Returns:
-            logits: Classification logits
-            extra: Dict with partitioner outputs
-        """
-        # TODO: Implement partitioner path
-        # This is a stub - actual implementation needed when partitioner is used
-        pass
-    
-    def _pool_nodes(self, node_features, batch):
-        """
-        Pool node features to graph level.
-        
-        Args:
-            node_features: Node features [num_nodes, feature_dim]
-            batch: Batch assignment vector [num_nodes]
-            
-        Returns:
-            graph_features: Pooled features [batch_size, feature_dim]
-        """
-        if self.pooling == "mean":
-            return scatter_mean(node_features, batch, dim=0)
-        elif self.pooling == "max":
-            return scatter_max(node_features, batch, dim=0)[0]
-        elif self.pooling == "sum":
-            return scatter_sum(node_features, batch, dim=0)
-        else:
-            return scatter_mean(node_features, batch, dim=0)
-    
-    def compute_loss(self, logits: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
+    def compute_cross_entropy_loss(self, logits: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
         """
         Compute classification loss.
         
@@ -224,7 +226,7 @@ class BioBlobsFramework(nn.Module):
             metrics: Dict of scalar metrics for logging
         """
         # Base classification loss
-        loss_cls = self.compute_loss(logits, labels)
+        loss_cls = self.compute_cross_entropy_loss(logits, labels)
         
         # TODO: Add VQ, coverage, and cardinality losses when components are enabled
         # For now, just return classification loss
@@ -237,180 +239,25 @@ class BioBlobsFramework(nn.Module):
         
         return total_loss, metrics
     
-    def predict(
-        self,
-        h_V: Tuple[torch.Tensor, torch.Tensor],
-        edge_index: torch.Tensor,
-        h_E: Tuple[torch.Tensor, torch.Tensor],
-        seq: Optional[torch.Tensor] = None,
-        batch: Optional[torch.Tensor] = None,
-    ) -> torch.Tensor:
+    def predict_with_proba(self, batch_data) -> Tuple[torch.Tensor, torch.Tensor]:
         """
-        Get class predictions.
-        
+        Get class predictions and probabilities.
+
         Args:
-            h_V: Node features (scalar, vector)
-            edge_index: Edge connectivity
-            h_E: Edge features (scalar, vector)
-            seq: Optional sequence tensor
-            batch: Batch vector
-            
+            batch_data: PyTorch Geometric Batch object
+
         Returns:
             predictions: Predicted class indices [batch_size]
-        """
-        with torch.no_grad():
-            logits, _ = self.forward(h_V, edge_index, h_E, seq, batch)
-            return torch.argmax(logits, dim=-1)
-    
-    def predict_proba(
-        self,
-        h_V: Tuple[torch.Tensor, torch.Tensor],
-        edge_index: torch.Tensor,
-        h_E: Tuple[torch.Tensor, torch.Tensor],
-        seq: Optional[torch.Tensor] = None,
-        batch: Optional[torch.Tensor] = None,
-    ) -> torch.Tensor:
-        """
-        Get class probabilities.
-        
-        Args:
-            h_V: Node features (scalar, vector)
-            edge_index: Edge connectivity
-            h_E: Edge features (scalar, vector)
-            seq: Optional sequence tensor
-            batch: Batch vector
-            
-        Returns:
             probabilities: Class probabilities [batch_size, num_classes]
         """
         with torch.no_grad():
-            logits, _ = self.forward(h_V, edge_index, h_E, seq, batch)
-            return torch.softmax(logits, dim=-1)
+            logits, _ = self.forward(batch_data)
+            probabilities = torch.softmax(logits, dim=-1)
+            predictions = torch.argmax(logits, dim=-1)
+            return predictions, probabilities
     
-    def update_epoch(self) -> None:
-        """
-        Update epoch counter for temperature annealing.
-        
-        Called at the end of each epoch to update component states
-        (e.g., partitioner temperature annealing).
-        """
-        if self.partitioner is not None and hasattr(self.partitioner, 'update_epoch'):
-            self.partitioner.update_epoch()
+
     
-    def freeze_backbone_for_codebook(self) -> None:
-        """
-        Freeze encoder and decoder, train only codebook.
-        
-        Useful for codebook initialization or fine-tuning.
-        """
-        # Freeze encoder
-        for param in self.encoder.parameters():
-            param.requires_grad = False
-        
-        # Freeze decoder
-        for param in self.decoder.parameters():
-            param.requires_grad = False
-        
-        # Freeze partitioner if exists
-        if self.partitioner is not None:
-            for param in self.partitioner.parameters():
-                param.requires_grad = False
-        
-        # Unfreeze codebook if exists
-        if self.codebook is not None:
-            for param in self.codebook.parameters():
-                param.requires_grad = True
-    
-    def unfreeze_all(self) -> None:
-        """
-        Unfreeze all parameters for joint training.
-        """
-        for param in self.parameters():
-            param.requires_grad = True
-    
-    def extract_cluster_embeddings(
-        self,
-        h_V: Tuple[torch.Tensor, torch.Tensor],
-        edge_index: torch.Tensor,
-        h_E: Tuple[torch.Tensor, torch.Tensor],
-        seq: Optional[torch.Tensor] = None,
-        batch: Optional[torch.Tensor] = None,
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
-        """
-        Extract cluster embeddings without quantization.
-        
-        Only works when partitioner is enabled.
-        
-        Args:
-            h_V: Node features (scalar, vector)
-            edge_index: Edge connectivity
-            h_E: Edge features (scalar, vector)
-            seq: Optional sequence tensor
-            batch: Batch vector
-            
-        Returns:
-            cluster_features: Cluster embeddings [batch_size, max_clusters, feature_dim]
-            cluster_valid_mask: Boolean mask for valid clusters [batch_size, max_clusters]
-        """
-        if self.partitioner is None:
-            raise ValueError("Partitioner is not enabled. Cannot extract cluster embeddings.")
-        
-        # TODO: Implement cluster extraction when partitioner is used
-        pass
-    
-    def kmeans_init_from_loader(
-        self, loader, max_batches: int = 50, device: Optional[torch.device] = None
-    ) -> None:
-        """
-        Initialize codebook with k-means on cluster embeddings.
-        
-        Only works when both partitioner and codebook are enabled.
-        
-        Args:
-            loader: DataLoader yielding batches
-            max_batches: Maximum number of batches to sample
-            device: Optional device override
-        """
-        if self.codebook is None:
-            raise ValueError("Codebook is not enabled. Cannot initialize.")
-        
-        if self.partitioner is None:
-            raise ValueError("Partitioner is not enabled. Cannot extract clusters for init.")
-        
-        # TODO: Implement k-means initialization when codebook is used
-        pass
-    
-    def get_cluster_analysis(
-        self,
-        h_V: Tuple[torch.Tensor, torch.Tensor],
-        edge_index: torch.Tensor,
-        h_E: Tuple[torch.Tensor, torch.Tensor],
-        seq: Optional[torch.Tensor] = None,
-        batch: Optional[torch.Tensor] = None,
-    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict]:
-        """
-        Get cluster importance scores and statistics.
-        
-        Only works when partitioner is enabled.
-        
-        Args:
-            h_V: Node features (scalar, vector)
-            edge_index: Edge connectivity
-            h_E: Edge features (scalar, vector)
-            seq: Optional sequence tensor
-            batch: Batch vector
-            
-        Returns:
-            predictions: Class predictions [batch_size]
-            probabilities: Class probabilities [batch_size, num_classes]
-            importance_scores: Cluster importance weights [batch_size, max_clusters]
-            stats: Dict with clustering statistics
-        """
-        if self.partitioner is None:
-            raise ValueError("Partitioner is not enabled. Cannot analyze clusters.")
-        
-        # TODO: Implement cluster analysis when partitioner is used
-        pass
 
 
 # Backward compatibility alias
