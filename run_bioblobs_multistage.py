@@ -16,14 +16,6 @@ from hydra.utils import to_absolute_path
 from bioblobs.datasets import get_dataset, create_dataloader
 from bioblobs.utils import set_seed
 
-# Model classes
-from bioblobs.training import (
-    MultiStageBioBlobsLightning,
-    create_wandb_logger,
-    create_trainer,
-    train_and_evaluate_stage,
-    initialize_codebook,
-)
 
 # Checkpoint utilities
 from bioblobs.save_checkpoints import create_checkpoint_callback, save_final_summary
@@ -63,107 +55,6 @@ def main(cfg: DictConfig):
 
     return
 
-    # Create multi-stage model (choose based on dataset type)
-    print("\nCreating Multi-Stage BioBlobs model...")
-
-    print("Using MultiStageBioBlobsLightning for single-label classification")
-    model = MultiStageBioBlobsLightning(cfg.model, cfg.train, num_classes)
-
-    print("\nModel Architecture:")
-    print(f"Total parameters: {sum(p.numel() for p in model.parameters()):,}")
-    print(
-        f"Trainable parameters: {sum(p.numel() for p in model.parameters() if p.requires_grad):,}"
-    )
-
-    # Create single WandB logger for entire multi-stage training
-    wandb_logger = create_wandb_logger(cfg)
-    
-    # Log initial config to WandB
-    if wandb_logger is not None:
-        wandb_logger.experiment.config.update({
-            "dataset": cfg.data.dataset_name,
-            "total_epochs": cfg.train.stage0.epochs + cfg.train.stage1.epochs,
-            "batch_size": cfg.train.batch_size,
-            "num_classes": num_classes,
-        })
-
-    # ============================================================================
-    # STAGE 0: Baseline Training (Bypass Codebook)
-    # ============================================================================
-    
-    checkpoint_callback_stage0 = create_checkpoint_callback(custom_output_dir, stage_idx=0, cfg=cfg)
-    trainer_stage0, timing_callback_stage0 = create_trainer(
-        cfg, stage_idx=0, custom_output_dir=custom_output_dir, 
-        wandb_logger=wandb_logger, checkpoint_callback=checkpoint_callback_stage0
-    )
-    
-    stage0_results = train_and_evaluate_stage(
-        model, trainer_stage0, train_loader, val_loader, test_loader,
-        stage_idx=0, checkpoint_callback=checkpoint_callback_stage0,
-        cfg=cfg, custom_output_dir=custom_output_dir, timing_callback=timing_callback_stage0
-    )
-
-    # ============================================================================
-    # CODEBOOK INITIALIZATION (K-MEANS) - Before Stage 1
-    # ============================================================================
-    
-    print("\n" + "=" * 70)
-    print("CODEBOOK INITIALIZATION (K-MEANS)")
-    print("=" * 70)
-    print("Initializing VQ codebook from Stage 0 cluster features...")
-    
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    init_stats = initialize_codebook(
-        model=model,
-        train_loader=train_loader,
-        device=device,
-        max_batches=cfg.train.get("kmeans_max_batches", 50),
-    )
-    
-    # Save initialization stats
-    init_dir = os.path.join(custom_output_dir, "codebook_initialization")
-    os.makedirs(init_dir, exist_ok=True)
-    init_stats_path = os.path.join(init_dir, "initialization_stats.json")
-    with open(init_stats_path, "w") as f:
-        json.dump(init_stats, f, indent=2)
-    
-    print(f"✓ Codebook initialized: {init_stats['codebook_size']} codes, {init_stats['embedding_dim']} dims")
-    print(f"✓ Initialization method: {init_stats['initialization_method']}")
-    print(f"✓ Stats saved to: {init_stats_path}")
-    
-    # Log initialization to WandB
-    if wandb_logger is not None:
-        wandb_logger.experiment.log({
-            "codebook/size": init_stats['codebook_size'],
-            "codebook/embedding_dim": init_stats['embedding_dim'],
-            "codebook/init_method": init_stats['initialization_method'],
-        })
-
-    # ============================================================================
-    # STAGE 1: Joint Fine-Tuning (With Codebook)
-    # ============================================================================
-    
-    checkpoint_callback_stage1 = create_checkpoint_callback(custom_output_dir, stage_idx=1, cfg=cfg)
-    trainer_stage1, timing_callback_stage1 = create_trainer(
-        cfg, stage_idx=1, custom_output_dir=custom_output_dir,
-        wandb_logger=wandb_logger, checkpoint_callback=checkpoint_callback_stage1
-    )
-    
-    stage1_results = train_and_evaluate_stage(
-        model, trainer_stage1, train_loader, val_loader, test_loader,
-        stage_idx=1, checkpoint_callback=checkpoint_callback_stage1,
-        cfg=cfg, custom_output_dir=custom_output_dir, timing_callback=timing_callback_stage1
-    )
-
-    # ============================================================================
-    # FINAL SUMMARY
-    # ============================================================================
-    
-    save_final_summary(cfg, custom_output_dir, stage0_results, stage1_results, init_stats, wandb_logger)
-    
-    # Finish WandB run after both stages complete
-    if wandb_logger is not None and cfg.train.use_wandb:
-        wandb.finish()
 
 
 if __name__ == "__main__":

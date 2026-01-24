@@ -19,4 +19,4 @@ preprocessing:
 num_rbf: 16
 num_positional_embeddings: 16
 
-device: cuda
+device: cpu
