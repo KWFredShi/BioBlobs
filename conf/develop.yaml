@@ -4,6 +4,8 @@ defaults:
   - partitioners: none  # Disabled for simple validation
   - codebooks: none     # Disabled for simple validation
   - decoders: mlp
+  - training: baseline
+  - tasks: multi-class
   - _self_
 
 # Hydra configuration

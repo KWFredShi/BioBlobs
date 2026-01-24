@@ -340,7 +340,7 @@ def download_and_prepare_ec_dataset(cfg):
 
     # Process proteins and prepare metadata/tasks
     protein_generator = dataset.proteins(resolution="atom")
-    
+
     all_labels = {}  # pdb_id -> full EC string (e.g., "1.2.3.4")
     split_assignments = {}  # pdb_id -> split_name
     tasks = []
@@ -350,7 +350,7 @@ def download_and_prepare_ec_dataset(cfg):
         if test_mode and idx >= 100:
             logger.warning("TEST MODE: Limiting to 100 proteins")
             break
-        
+
         protein_id = protein["protein"]["ID"].lower()
 
         # Extract full EC label string
@@ -372,7 +372,7 @@ def download_and_prepare_ec_dataset(cfg):
         # Prepare task for parallel PDB saving
         pdb_filepath = pdb_dir / f"{protein_id}.pdb"
         tasks.append((protein, pdb_filepath, protein_id))
-    
+
     logger.info(f"Loaded {len(all_labels)} proteins, prepared {len(tasks)} tasks")
 
     # Step 3: Save PDB files in parallel

@@ -229,6 +229,5 @@ class BioBlobsFramework(nn.Module):
 
     
 
-
 # Backward compatibility alias
 BioBlobsModel = BioBlobsFramework

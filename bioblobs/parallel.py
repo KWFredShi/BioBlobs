@@ -15,7 +15,7 @@ def _save_single_protein(args):
     Returns:
         Tuple of (protein_id, success, error_msg)
     """
-    from utils.datasets.visualization import protein_to_pdb
+    from bioblobs.datasets.visualization import protein_to_pdb
     from pathlib import Path
     
     protein, pdb_filepath, protein_id = args
@@ -39,7 +39,7 @@ def _process_single_pdb(args):
     Returns:
         Tuple of (structure_dict or None, error_message or None)
     """
-    from utils.atom_representation import (
+    from bioblobs.atom_representation import (
         parse_pdb_file,
         get_sequence_from_pdb,
         extract_backbone_coords,
