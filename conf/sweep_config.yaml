@@ -4,6 +4,9 @@
 # Program to run (sweep script, not the regular training script)
 program: run_bioblobs_sweep.py
 
+# W&B project name (must match config)
+project: BioBlobs
+
 # Search method: random, grid, or bayes
 method: bayes
 
@@ -15,11 +18,11 @@ metric:
 # Early termination to save compute
 early_terminate:
   type: hyperband
-  min_iter: 3
+  min_iter: 5
   eta: 2
 
 # Maximum number of runs (optional, remove to run indefinitely)
-run_cap: 50
+run_cap: 5
 
 # Hyperparameter search space
 parameters:
@@ -39,7 +42,7 @@ parameters:
     values: [0, 2, 5]
   
   use_cosine_schedule:
-    values: [true, false]
+    values: [true]
   
   # Encoder hyperparameters
   num_layers:

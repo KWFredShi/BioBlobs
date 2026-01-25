@@ -8,12 +8,17 @@ defaults:
   - tasks: multi-class
   - _self_
 
+# W&B configuration (global)
+wandb:
+  project_name: BioBlobs
+  job_name: develop  # Descriptive name for this specific run
+
 # Hydra configuration
 hydra:
   job:
     chdir: false  # Change to run directory (saves outputs in run.dir automatically)
   run:
-    dir: ./outputs/develop/${now:%Y-%m-%d_%H-%M-%S}
+    dir: ./outputs/${wandb.job_name}/${now:%Y-%m-%d_%H-%M-%S}
   output_subdir: null
 
 # Pooling strategy when partitioner is disabled

@@ -79,14 +79,20 @@ def main(cfg: DictConfig):
     use_wandb = cfg.training.get("use_wandb", False)
     wandb_logger = None
     if use_wandb:
-        wandb_project = cfg.training.get("wandb_project", "bioblobs-baseline")
+        # Use global W&B configuration
+        wandb_project = cfg.get("wandb", {}).get("project_name", "BioBlobs")
+        wandb_job_name = cfg.get("wandb", {}).get("job_name", "experiment")
+        
+        # Create descriptive run name
+        run_name = f"{wandb_job_name}_{cfg.datasets.dataset_name}_level{cfg.datasets.ec_level}"
+        
         wandb_logger = WandbLogger(
             project=wandb_project,
-            name=f"baseline_{cfg.datasets.dataset_name}_level{cfg.datasets.ec_level}",
+            name=run_name,
             config=OmegaConf.to_container(cfg, resolve=True),
             save_dir=output_dir,
         )
-        logger.success("WandB logger initialized (project: {})", wandb_project)
+        logger.success("WandB logger initialized (project: {}, name: {})", wandb_project, run_name)
     else:
         logger.info("WandB disabled")
 

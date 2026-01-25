@@ -6,4 +6,3 @@ lr: 1e-3
 use_cosine_schedule: true
 warmup_epochs: 5
 use_wandb: false
-wandb_project: bioblobs-baseline

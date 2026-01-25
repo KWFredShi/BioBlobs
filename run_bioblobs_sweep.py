@@ -138,7 +138,8 @@ def train_with_config(config: dict = None):
     })
     
     # Setup WandB logger (reuse existing run)
-    wandb_project = cfg.training.get("wandb_project", "bioblobs-baseline")
+    # Use global W&B configuration
+    wandb_project = cfg.get("wandb", {}).get("project_name", "BioBlobs")
     wandb_logger = WandbLogger(
         project=wandb_project,
         name=wandb.run.name,  # Use W&B-assigned name
