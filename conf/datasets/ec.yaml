@@ -2,7 +2,7 @@ dataset_name: ec
 split: random
 split_similarity_threshold: 0.7
 data_dir: /home/wangx86/ongoing/BioBlobs/data  #absolute path
-test_mode: true  
+test_mode: false  
 edge_types: eps_8 # when changed, need to remove cache folder
 ec_level: 1  # EC hierarchy level (1-4): 1=main class, 2=subclass, 3=sub-subclass, 4=specific enzyme
 

@@ -4,6 +4,6 @@ seed: 42
 epochs: 10
 lr: 1e-3
 use_cosine_schedule: true
-warmup_epochs: 2
+warmup_epochs: 5
 use_wandb: false
 wandb_project: bioblobs-baseline
