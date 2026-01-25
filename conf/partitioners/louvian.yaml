@@ -1,0 +1,4 @@
+_target_: bioblobs.modules.partitioners.louvain_partitioner.LouvainPartitioner
+enabled: true
+seed: 123
+resolution: 1.0
