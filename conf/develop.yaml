@@ -1,8 +1,8 @@
 defaults:
   - datasets: ec
   - encoders: gvp
-  - partitioners: none  # Disabled for simple validation
-  - codebooks: none     # Disabled for simple validation
+  - partitioners: louvain  # Louvain community detection partitioner
+  - codebooks: none        # Disabled for simple validation
   - decoders: mlp
   - training: baseline
   - tasks: multi-class

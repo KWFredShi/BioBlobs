@@ -120,28 +120,12 @@ class PartitionerOp:
             extra: Dict for auxiliary outputs
             
         Returns:
-            batch_data: Updated with partition information
-            extra: Updated with partitions list
+            batch_data: Updated with cluster_features
+            extra: Updated with assignment_matrix
         """
-        # Extract protein names from batch (list of strings, one per graph)
-        if not hasattr(batch_data, 'name'):
-            raise AttributeError("batch_data must have 'name' attribute for partition lookup")
-        
-        protein_names = batch_data.name
-        
-        # Retrieve partitions for each protein in batch
-        batch_partitions = []
-        for name in protein_names:
-            partition = self.partitioner.get_partition(name)
-            batch_partitions.append(partition)
-        
-        # Store partitions in extra dict for downstream use
-        extra['partitions'] = batch_partitions
-        
-        # For initial implementation, just verify partitions are accessible
-        # TODO: Create assignment matrix or cluster features from partitions
-        
-        return batch_data, extra
+        # TODO: Implement when partitioner is used
+        # This is a stub for future implementation
+        raise NotImplementedError("PartitionerOp not yet implemented")
 
 
 class CodebookOp:

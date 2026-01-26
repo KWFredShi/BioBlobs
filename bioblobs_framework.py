@@ -72,24 +72,8 @@ class BioBlobsFramework(nn.Module):
             Partitioner instance or None
         """
         if cfg.get('enabled', False):
-            partitioner = instantiate(cfg)
-            # Note: Partitions will be loaded separately via load_partitions_from_dataset()
-            # This is because we need the dataset to compute/load partitions
-            return partitioner
+            return instantiate(cfg)
         return None
-    
-    def load_partitions_from_dataset(self, dataset, cache_dir):
-        """
-        Load partitions for the partitioner from dataset.
-        
-        This should be called after framework initialization if partitioner is enabled.
-        
-        Args:
-            dataset: PyTorch Geometric dataset containing protein graphs
-            cache_dir: Base cache directory path (e.g., 'data/ec_proteinshake/cache')
-        """
-        if self.partitioner is not None:
-            self.partitioner.load_partitions(dataset, cache_dir)
     
     def _build_codebook(self, cfg):
         """
