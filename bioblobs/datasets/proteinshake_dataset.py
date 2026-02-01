@@ -210,6 +210,11 @@ class ProteinClassificationDataset(data.Dataset):
             mask=mask,
             y=y,
         )
+        
+        # Attach partition if available in protein dict
+        if "partition" in protein and protein["partition"] is not None:
+            data.partition = protein["partition"]
+        
         return data
 
     def _dihedrals(self, X, eps=1e-7):
@@ -471,15 +476,16 @@ def load_from_pdb_csv_structure(cfg):
         └── token_maps.json (pre-computed token maps for all levels)
 
     Args:
-        cfg: Configuration object containing:
-            - data_dir: Base data directory
-            - dataset_name: Name of dataset (currently 'ec')
-            - split: Split method ('random' or 'structure')
-            - ec_level: EC hierarchy level (1-4), defaults to 1
-            - edge_types: Edge construction method (e.g., 'knn_30')
-            - test_mode: If True, limit to 10 samples per split for testing
-            - preprocessing.min_backbone_completion: Minimum backbone completion rate (default 0.95)
-            - preprocessing.num_workers: Number of parallel workers for PDB parsing (default 4)
+        cfg: Full configuration object containing:
+            - datasets.data_dir: Base data directory
+            - datasets.dataset_name: Name of dataset (currently 'ec')
+            - datasets.split: Split method ('random' or 'structure')
+            - datasets.ec_level: EC hierarchy level (1-4), defaults to 1
+            - datasets.edge_types: Edge construction method (e.g., 'knn_30')
+            - datasets.test_mode: If True, limit to 10 samples per split for testing
+            - datasets.preprocessing.min_backbone_completion: Minimum backbone completion rate (default 0.95)
+            - datasets.preprocessing.num_workers: Number of parallel workers for PDB parsing (default 4)
+            - partitioners.*: Partitioner configuration (optional)
 
     Returns:
         (train_dataset, val_dataset, test_dataset, num_classes)
@@ -491,16 +497,16 @@ def load_from_pdb_csv_structure(cfg):
     from ..parallel import _process_single_pdb
 
     # Extract parameters from config
-    data_dir = cfg.data_dir
-    dataset_name = cfg.dataset_name
-    split = cfg.split
-    ec_level = cfg.get("ec_level", 1)  # Default to level 1
-    edge_types = cfg.edge_types
-    test_mode = cfg.get("test_mode", False)
-    split_similarity_threshold = cfg.get("split_similarity_threshold", 0.7)
+    data_dir = cfg.datasets.data_dir
+    dataset_name = cfg.datasets.dataset_name
+    split = cfg.datasets.split
+    ec_level = cfg.datasets.get("ec_level", 1)  # Default to level 1
+    edge_types = cfg.datasets.edge_types
+    test_mode = cfg.datasets.get("test_mode", False)
+    split_similarity_threshold = cfg.datasets.get("split_similarity_threshold", 0.7)
 
     # Extract preprocessing parameters with defaults
-    preprocessing = cfg.get("preprocessing", {})
+    preprocessing = cfg.datasets.get("preprocessing", {})
     if hasattr(preprocessing, "get"):  # DictConfig
         min_completion = preprocessing.get("min_backbone_completion", 0.95)
         num_workers = preprocessing.get("num_workers", 4)
@@ -656,15 +662,51 @@ def load_from_pdb_csv_structure(cfg):
                 )
                 structure["label"] = 0  # Default to 0 if not enough levels
 
+    # Load or generate partitions for each split (if partitioner enabled)
+    logger.info("Checking for partitions...")
+    for split_name in ["train", "val", "test"]:
+        partitions = load_or_generate_partitions(cfg, structures, split_name)
+        
+        # Attach partitions to structures
+        if partitions is not None:
+            logger.info(f"Attaching partitions to {split_name} structures...")
+            split_structures = structures[split_name]
+            
+            if len(partitions) != len(split_structures):
+                logger.error(
+                    f"Partition count mismatch for {split_name}: "
+                    f"{len(partitions)} partitions vs {len(split_structures)} structures"
+                )
+                # Don't attach mismatched partitions
+                continue
+            
+            for structure, partition in zip(split_structures, partitions):
+                structure["partition"] = partition
+            
+            logger.success(f"Attached {len(partitions)} partitions to {split_name} structures")
+
+    # Load/generate partitions if partitioner is enabled
+    if cfg.get('partitioners', {}).get('enabled', False):
+        logger.info("\nLoading/generating Louvain partitions...")
+        for split_name in ["train", "val", "test"]:
+            partitions = load_or_generate_partitions(cfg, structures, split_name)
+            if partitions is not None:
+                # Attach partitions to structures
+                for structure, partition in zip(structures[split_name], partitions):
+                    structure['partition'] = partition
+                logger.success(f"  {split_name}: {len(partitions)} partitions attached")
+    else:
+        logger.info("Partitioner disabled, skipping partition generation")
+    
     # Create datasets using existing ProteinClassificationDataset
     train_dataset = ProteinClassificationDataset(
-        structures["train"], num_classes=num_classes, cfg=cfg
+        structures["train"], num_classes=num_classes, cfg=cfg.datasets
     )
     val_dataset = ProteinClassificationDataset(
-        structures["val"], num_classes=num_classes, cfg=cfg
+        structures["val"], num_classes=num_classes, cfg=cfg.datasets
     )
     test_dataset = ProteinClassificationDataset(
-        structures["test"], num_classes=num_classes, cfg=cfg
+        structures["test"], num_classes=num_classes, cfg=cfg.datasets
     )
 
     logger.success(
@@ -683,16 +725,17 @@ def get_dataset(cfg):
     Other datasets: Not yet implemented.
 
     Args:
-        cfg: Configuration object (DictConfig or dict) containing:
-            - dataset_name (str): Name of the dataset ('ec', 'go')
-            - split (str): Split method ('random', 'structure')
-            - split_similarity_threshold (float): Similarity threshold for splitting
-            - data_dir (str): Directory to store/load data files
-            - test_mode (bool): If True, limit datasets to small sizes for testing
-            - edge_types (str): Edge construction method and value (e.g., 'knn_30', 'eps_16')
-            - ec_level (int, optional): EC hierarchy level (1-4), defaults to 1
-            - preprocessing.num_workers (int): Number of parallel workers for PDB parsing (default 4)
-            - preprocessing.min_backbone_completion (float): Minimum backbone completion (default 0.95)
+        cfg: Full configuration object (DictConfig or dict) containing:
+            - datasets.dataset_name (str): Name of the dataset ('ec', 'go')
+            - datasets.split (str): Split method ('random', 'structure')
+            - datasets.split_similarity_threshold (float): Similarity threshold for splitting
+            - datasets.data_dir (str): Directory to store/load data files
+            - datasets.test_mode (bool): If True, limit datasets to small sizes for testing
+            - datasets.edge_types (str): Edge construction method and value (e.g., 'knn_30', 'eps_16')
+            - datasets.ec_level (int, optional): EC hierarchy level (1-4), defaults to 1
+            - datasets.preprocessing.num_workers (int): Number of parallel workers for PDB parsing (default 4)
+            - datasets.preprocessing.min_backbone_completion (float): Minimum backbone completion (default 0.95)
+            - partitioners.*: Partitioner configuration (optional)
 
     Returns:
         tuple: (train_dataset, val_dataset, test_dataset, num_classes)
@@ -700,9 +743,9 @@ def get_dataset(cfg):
     from pathlib import Path
 
     # Extract parameters from config
-    dataset_name = cfg.dataset_name
-    data_dir = cfg.data_dir
-    split = cfg.split
+    dataset_name = cfg.datasets.dataset_name
+    data_dir = cfg.datasets.data_dir
+    split = cfg.datasets.split
 
     if dataset_name == "ec":
         # Check if PDB+CSV structure exists
@@ -736,3 +779,111 @@ def get_dataset(cfg):
         raise ValueError(
             f"Unknown dataset: {dataset_name}. Only 'ec' and 'go' are currently supported."
         )
+
+
+def get_partition_cache_path(cfg, split_set: str):
+    """Generate cache file path for partitions from config."""
+    from pathlib import Path
+    
+    data_dir = Path(cfg.datasets.data_dir)
+    cache_dir_name = cfg.partitioners.cache.cache_dir
+    cache_dir = data_dir / cache_dir_name
+    
+    # Build filename from config parameters
+    filename = (
+        f"{cfg.datasets.dataset_name}_"
+        f"{cfg.datasets.split}_"
+        f"{cfg.datasets.split_similarity_threshold}_"
+        f"{cfg.datasets.edge_types}_"
+        f"{split_set}_"
+        f"seed{cfg.partitioners.seed}.pt"
+    )
+    
+    return cache_dir / filename
+
+
+def load_or_generate_partitions(cfg, structures_dict, split_set: str):
+    """
+    Load partitions from cache or generate them if missing.
+    
+    Auto-triggers partition generation if cache doesn't exist.
+    
+    Args:
+        cfg: Configuration with partitioners settings
+        structures_dict: Dict mapping split names to structure lists
+        split_set: Name of split ('train', 'val', 'test')
+    
+    Returns:
+        List of partition tensors (one per structure)
+    """
+    from pathlib import Path
+    from datetime import datetime
+    
+    # Check if partitioner is enabled
+    if not cfg.partitioners.get('enabled', False):
+        logger.info("Partitioner disabled, skipping partition loading")
+        return None
+    
+    cache_path = get_partition_cache_path(cfg, split_set)
+    
+    # Try to load from cache
+    if cache_path.exists() and not cfg.partitioners.cache.get('overwrite', False):
+        logger.info(f"Loading {split_set} partitions from cache: {cache_path}")
+        try:
+            cache_data = torch.load(cache_path, weights_only=False)
+            partitions = cache_data['partitions']
+            metadata = cache_data['metadata']
+            logger.success(
+                f"  Loaded {len(partitions)} partitions "
+                f"(avg communities: {metadata['statistics']['avg_communities']:.2f})"
+            )
+            return partitions
+        except Exception as e:
+            logger.warning(f"Failed to load cache: {e}. Regenerating partitions...")
+    
+    # Generate partitions
+    logger.info(f"Generating Louvain partitions for {split_set} split...")
+    structures = structures_dict[split_set]
+    
+    # Import partition generation function from develop_louvain.py logic
+    from ..parallel import generate_louvain_partitions
+    
+    partitions = generate_louvain_partitions(
+        structures=structures,
+        cfg=cfg,
+        split_set=split_set
+    )
+    
+    # Save to cache
+    if cfg.partitioners.cache.get('enabled', True):
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        
+        # Compute statistics
+        num_communities = [len(torch.unique(p[p >= 0])) for p in partitions]
+        
+        cache_data = {
+            'partitions': partitions,
+            'metadata': {
+                'num_samples': len(partitions),
+                'dataset_name': cfg.datasets.dataset_name,
+                'split': cfg.datasets.split,
+                'split_similarity_threshold': cfg.datasets.split_similarity_threshold,
+                'edge_type': cfg.datasets.edge_types,
+                'split_set': split_set,
+                'seed': cfg.partitioners.seed,
+                'use_mask': cfg.partitioners.use_mask,
+                'num_workers': cfg.partitioners.num_workers,
+                'timestamp': datetime.now().isoformat(),
+                'num_communities': num_communities,
+                'statistics': {
+                    'avg_communities': float(torch.tensor(num_communities).float().mean()),
+                    'min_communities': int(min(num_communities)),
+                    'max_communities': int(max(num_communities)),
+                }
+            }
+        }
+        
+        torch.save(cache_data, cache_path)
+        logger.success(f"Saved partitions to cache: {cache_path}")
+    
+    return partitions

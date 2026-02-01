@@ -120,12 +120,17 @@ class PartitionerOp:
             extra: Dict for auxiliary outputs
             
         Returns:
-            batch_data: Updated with cluster_features
-            extra: Updated with assignment_matrix
+            batch_data: Updated with graph_features
+            extra: Unchanged (for now)
         """
-        # TODO: Implement when partitioner is used
-        # This is a stub for future implementation
-        raise NotImplementedError("PartitionerOp not yet implemented")
+        # Call partitioner to pool node features → graph features
+        # via cluster aggregation
+        graph_features = self.partitioner(batch_data)
+        
+        # Store result in batch_data
+        batch_data.graph_features = graph_features
+        
+        return batch_data, extra
 
 
 class CodebookOp:
