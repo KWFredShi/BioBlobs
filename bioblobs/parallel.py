@@ -108,7 +108,7 @@ def generate_louvain_partitions(structures, cfg, split_set):
     batch_size = cfg.partitioners.get('batch_size', None)
     seed = cfg.partitioners.get('seed', 0)
     use_mask = cfg.partitioners.get('use_mask', True)
-    edge_types = cfg.datasets.get('edge_types', 'knn_30')
+    edge_types = cfg.datasets.edge_types
     
     # Parse edge construction method
     edge_method, edge_value = _parse_edge_types(edge_types)
@@ -486,11 +486,10 @@ def generate_louvain_partitions(structures, cfg, split_set):
     batch_size = cfg.partitioners.get('batch_size', None)
     seed = cfg.partitioners.get('seed', 0)
     use_mask = cfg.partitioners.get('use_mask', True)
-    edge_types = cfg.edge_types
+    edge_types = cfg.datasets.edge_types
     
     # Parse edge construction method
-    edge_method, edge_value = edge_types.split("_")
-    edge_value = int(edge_value)
+    edge_method, edge_value = _parse_edge_types(edge_types)
     
     # Build graph dictionaries from structures
     logger.info("Extracting graph topology from structures...")
