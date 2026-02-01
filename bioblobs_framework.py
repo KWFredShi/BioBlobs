@@ -117,13 +117,14 @@ class BioBlobsFramework(nn.Module):
         
         # 2. Branch based on partitioner
         if self.partitioner is not None:
-            # Full path: partitioner → [codebook] → decoder
+            # Full path: partitioner → [codebook] → pooling → decoder
             pipeline.append(PartitionerOp(self.partitioner))
             
             if self.codebook is not None:
                 pipeline.append(CodebookOp(self.codebook))
             
-            # TODO: Add cluster aggregation op before decoder
+            # Pool cluster features to graph features
+            pipeline.append(PoolingOp(self.pooling))
             
         else:
             # Simple path: pooling → decoder

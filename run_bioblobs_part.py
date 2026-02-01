@@ -103,8 +103,23 @@ def main(cfg: DictConfig):
             logits, extra = framework(batch_data)
             logger.success("✓ Forward pass successful!")
             
+            # Check intermediate outputs (cluster features from partitioner)
+            if hasattr(batch_data, 'cluster_features'):
+                logger.success("✓ Cluster features created by partitioner")
+                logger.info("  cluster_features shape: {}", batch_data.cluster_features.shape)
+                logger.info("  cluster_batch shape: {}", batch_data.cluster_batch.shape)
+                
+                # Analyze cluster distribution
+                num_clusters_total = batch_data.cluster_features.shape[0]
+                num_graphs = batch_data.num_graphs
+                avg_clusters_per_graph = num_clusters_total / num_graphs
+                logger.info("  Total clusters in batch: {}", num_clusters_total)
+                logger.info("  Avg clusters per graph: {:.2f}", avg_clusters_per_graph)
+            else:
+                logger.info("ℹ No cluster features (partitioner disabled or node-level pooling)")
+            
             # Print output info
-            logger.info("Output shapes:")
+            logger.info("\nOutput shapes:")
             logger.info("  logits: {}", logits.shape)
             logger.info("  Expected: [{}, {}]", batch_data.num_graphs, num_classes)
             

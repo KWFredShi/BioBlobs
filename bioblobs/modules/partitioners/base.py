@@ -5,7 +5,6 @@ Defines the abstract interface for all partitioner modules in BioBlobs framework
 Partitioners transform node-level features into cluster-level features.
 """
 
-import torch
 import torch.nn as nn
 from abc import ABC, abstractmethod
 
@@ -15,7 +14,7 @@ class BasePartitioner(nn.Module, ABC):
     Abstract base class for partitioner modules.
     
     Partitioners process batched protein graphs and aggregate node features
-    into cluster features, then pool clusters to graph-level representations.
+    into cluster-level features. Graph-level pooling is handled separately.
     
     Expected Input (batch_data attributes):
         - node_features: [num_nodes, feature_dim] - Node embeddings from encoder
@@ -23,11 +22,13 @@ class BasePartitioner(nn.Module, ABC):
         - batch: [num_nodes] - Graph assignment for each node
         - (optional) mask: [num_nodes] - Valid node mask
     
-    Expected Output:
-        - graph_features: [batch_size, feature_dim] - Pooled graph representations
+    Expected Output (updated batch_data attributes):
+        - cluster_features: [num_clusters, feature_dim] - Cluster-level representations
+        - cluster_batch: [num_clusters] - Graph assignment for each cluster
     
     Pipeline Flow:
-        node_features → cluster pooling → graph pooling → graph_features
+        node_features → cluster pooling → cluster_features
+        (Graph pooling is handled by PoolingOp in the pipeline)
     """
     
     def __init__(self, pooling: str = 'mean'):
@@ -43,7 +44,7 @@ class BasePartitioner(nn.Module, ABC):
     @abstractmethod
     def forward(self, batch_data):
         """
-        Transform node features to graph features via cluster pooling.
+        Transform node features to cluster features via partitioning.
         
         Args:
             batch_data: PyTorch Geometric Batch object with:
@@ -52,7 +53,7 @@ class BasePartitioner(nn.Module, ABC):
                 - batch: [num_nodes] - Graph indices
         
         Returns:
-            graph_features: [batch_size, feature_dim] - Pooled representations
+            batch_data: Updated with cluster_features and cluster_batch attributes
         
         Raises:
             NotImplementedError: Must be implemented by subclass

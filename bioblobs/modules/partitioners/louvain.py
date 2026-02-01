@@ -17,9 +17,8 @@ class LouvainPartitioner(BasePartitioner):
     Partitioner using pre-computed Louvain community detection.
     
     This partitioner expects partition assignments to already exist in batch_data.partition.
-    It performs two-stage pooling:
-        1. Node features → Cluster features (via partition IDs)
-        2. Cluster features → Graph features (via batch indices)
+    It performs node-to-cluster pooling only:
+        - Node features → Cluster features (via partition IDs)
     
     The partition attribute contains LOCAL cluster IDs (0-based per graph).
     This class handles conversion to global cluster IDs for batched processing.
@@ -30,8 +29,9 @@ class LouvainPartitioner(BasePartitioner):
     
     Example:
         >>> partitioner = LouvainPartitioner(pooling='mean')
-        >>> graph_features = partitioner(batch_data)
-        >>> # graph_features.shape = [batch_size, feature_dim]
+        >>> batch_data = partitioner(batch_data)
+        >>> # batch_data.cluster_features.shape = [num_clusters, feature_dim]
+        >>> # batch_data.cluster_batch.shape = [num_clusters]
     """
     
     def __init__(self, pooling: str = 'mean', **kwargs):
@@ -60,13 +60,13 @@ class LouvainPartitioner(BasePartitioner):
     
     def forward(self, batch_data):
         """
-        Pool node features to graph features via Louvain clusters.
+        Pool node features to cluster features via Louvain communities.
         
         Process:
-            1. Check if partition attribute exists, fallback to single-cluster if missing
+            1. Check if partition attribute exists, fallback to treating each node as cluster
             2. Create global cluster IDs by offsetting local partition IDs
             3. Pool node_features → cluster_features using partition
-            4. Pool cluster_features → graph_features using batch
+            4. Store cluster_features and cluster_batch on batch_data
         
         Args:
             batch_data: Batch object with:
@@ -75,22 +75,23 @@ class LouvainPartitioner(BasePartitioner):
                 - batch: [num_nodes] - Graph indices
         
         Returns:
-            graph_features: [batch_size, feature_dim]
+            batch_data: Updated with cluster_features and cluster_batch
         """
         self._validate_inputs(batch_data)
         
         node_features = batch_data.node_features
         batch = batch_data.batch
         
-        # Handle missing partition attribute (fallback to single-cluster)
+        # Handle missing partition attribute (fallback: each node is its own cluster)
         if not hasattr(batch_data, 'partition') or batch_data.partition is None:
             logger.warning(
                 "Missing 'partition' attribute in batch_data. "
-                "Falling back to single-cluster (whole graph pooling)."
+                "Falling back to node-level features (each node is a cluster)."
             )
-            # Directly pool nodes to graphs (skip cluster stage)
-            graph_features = self.scatter_fn(node_features, batch, dim=0)
-            return graph_features
+            # Treat each node as its own cluster
+            batch_data.cluster_features = node_features
+            batch_data.cluster_batch = batch
+            return batch_data
         
         partition = batch_data.partition
         
@@ -124,10 +125,11 @@ class LouvainPartitioner(BasePartitioner):
             dim=0
         ).long().squeeze(-1)
         
-        # --- Stage 3: Pool clusters to graphs ---
-        graph_features = self.scatter_fn(cluster_features, cluster_batch, dim=0)
+        # Store results on batch_data
+        batch_data.cluster_features = cluster_features
+        batch_data.cluster_batch = cluster_batch
         
-        return graph_features
+        return batch_data
     
     def _compute_clusters_per_graph(self, partition, batch):
         """

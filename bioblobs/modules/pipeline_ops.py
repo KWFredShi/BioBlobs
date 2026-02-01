@@ -5,8 +5,6 @@ Callable wrappers for framework components that can be chained together
 in a processing pipeline.
 """
 
-import torch
-import torch.nn as nn
 from torch_scatter import scatter_mean, scatter_sum, scatter_max
 
 
@@ -37,7 +35,7 @@ class EncoderOp:
 
 
 class PoolingOp:
-    """Pools node features to graph level."""
+    """Pools node/cluster features to graph level."""
     
     def __init__(self, pooling_type='mean'):
         """
@@ -50,25 +48,53 @@ class PoolingOp:
         """
         Execute pooling operation.
         
+        Handles two cases:
+        1. If cluster_features exists: integrate with node_features then pool to graph
+        2. Otherwise: pool node_features directly to graph
+        
         Args:
-            batch_data: Batch object with node_features and batch attributes
+            batch_data: Batch object with:
+                - node_features and batch (always present)
+                - cluster_features and cluster_batch (optional, from partitioner)
             extra: Dict for auxiliary outputs
             
         Returns:
             batch_data: Updated with graph_features
             extra: Unchanged
         """
-        node_features = batch_data.node_features
-        batch = batch_data.batch
-        
-        if self.pooling_type == "mean":
-            graph_features = scatter_mean(node_features, batch, dim=0)
-        elif self.pooling_type == "max":
-            graph_features = scatter_max(node_features, batch, dim=0)[0]
-        elif self.pooling_type == "sum":
-            graph_features = scatter_sum(node_features, batch, dim=0)
+        # Check if cluster features are present (from partitioner)
+        if hasattr(batch_data, 'cluster_features') and batch_data.cluster_features is not None:
+            # TODO: Implement integration of node_features and cluster_features
+            # Placeholder: Currently just pool cluster_features to graph_features
+            # Future options:
+            #   - Concatenate node_features and cluster_features
+            #   - Attention-weighted fusion
+            #   - Hierarchical pooling
+            #   - Separate pooling then concatenate
+            cluster_features = batch_data.cluster_features
+            cluster_batch = batch_data.cluster_batch
+            
+            if self.pooling_type == "mean":
+                graph_features = scatter_mean(cluster_features, cluster_batch, dim=0)
+            elif self.pooling_type == "max":
+                graph_features = scatter_max(cluster_features, cluster_batch, dim=0)[0]
+            elif self.pooling_type == "sum":
+                graph_features = scatter_sum(cluster_features, cluster_batch, dim=0)
+            else:
+                graph_features = scatter_mean(cluster_features, cluster_batch, dim=0)
         else:
-            graph_features = scatter_mean(node_features, batch, dim=0)
+            # Standard node-level pooling
+            node_features = batch_data.node_features
+            batch = batch_data.batch
+            
+            if self.pooling_type == "mean":
+                graph_features = scatter_mean(node_features, batch, dim=0)
+            elif self.pooling_type == "max":
+                graph_features = scatter_max(node_features, batch, dim=0)[0]
+            elif self.pooling_type == "sum":
+                graph_features = scatter_sum(node_features, batch, dim=0)
+            else:
+                graph_features = scatter_mean(node_features, batch, dim=0)
         
         batch_data.graph_features = graph_features
         return batch_data, extra
@@ -120,15 +146,12 @@ class PartitionerOp:
             extra: Dict for auxiliary outputs
             
         Returns:
-            batch_data: Updated with graph_features
+            batch_data: Updated with cluster_features and cluster_batch
             extra: Unchanged (for now)
         """
-        # Call partitioner to pool node features → graph features
-        # via cluster aggregation
-        graph_features = self.partitioner(batch_data)
-        
-        # Store result in batch_data
-        batch_data.graph_features = graph_features
+        # Call partitioner to pool node features → cluster features
+        # Partitioner updates batch_data in-place and returns it
+        batch_data = self.partitioner(batch_data)
         
         return batch_data, extra
 
