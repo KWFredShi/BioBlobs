@@ -197,7 +197,8 @@ class BioBlobsLightningModule(pl.LightningModule):
         # Add partitioner losses if enabled (placeholder for now)
         if self.has_partitioner:
             partitioner_loss = self._compute_partitioner_loss(extra)
-            loss = loss + partitioner_loss
+            if partitioner_loss is not None:
+                loss = loss + partitioner_loss
         
         # Compute metrics
         batch_size = batch.y.size(0)
@@ -233,7 +234,8 @@ class BioBlobsLightningModule(pl.LightningModule):
         # Add partitioner losses if enabled (placeholder for now)
         if self.has_partitioner:
             partitioner_loss = self._compute_partitioner_loss(extra)
-            loss = loss + partitioner_loss
+            if partitioner_loss is not None:
+                loss = loss + partitioner_loss
         
         # Compute metrics
         batch_size = batch.y.size(0)
@@ -247,8 +249,9 @@ class BioBlobsLightningModule(pl.LightningModule):
         # Log partitioner metrics if enabled
         if self.has_partitioner:
             partitioner_metrics = self._compute_partitioner_metrics(extra)
-            for metric_name, metric_value in partitioner_metrics.items():
-                self.log(f'val_{metric_name}', metric_value, on_step=False, on_epoch=True, batch_size=batch_size)
+            if partitioner_metrics is not None:
+                for metric_name, metric_value in partitioner_metrics.items():
+                    self.log(f'val_{metric_name}', metric_value, on_step=False, on_epoch=True, batch_size=batch_size)
         
         return loss
     
@@ -272,7 +275,8 @@ class BioBlobsLightningModule(pl.LightningModule):
         # Add partitioner losses if enabled (placeholder for now)
         if self.has_partitioner:
             partitioner_loss = self._compute_partitioner_loss(extra)
-            loss = loss + partitioner_loss
+            if partitioner_loss is not None:
+                loss = loss + partitioner_loss
         
         # Compute metrics
         batch_size = batch.y.size(0)
@@ -286,8 +290,9 @@ class BioBlobsLightningModule(pl.LightningModule):
         # Log partitioner metrics if enabled
         if self.has_partitioner:
             partitioner_metrics = self._compute_partitioner_metrics(extra)
-            for metric_name, metric_value in partitioner_metrics.items():
-                self.log(f'test_{metric_name}', metric_value, on_step=False, on_epoch=True, batch_size=batch_size)
+            if partitioner_metrics is not None:
+                for metric_name, metric_value in partitioner_metrics.items():
+                    self.log(f'test_{metric_name}', metric_value, on_step=False, on_epoch=True, batch_size=batch_size)
         
         return loss
     

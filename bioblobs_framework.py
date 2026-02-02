@@ -115,25 +115,42 @@ class BioBlobsFramework(nn.Module):
         # 1. Encoder (always present)
         pipeline.append(EncoderOp(self.encoder))
         
-        # 2. Branch based on partitioner
+        # 2. Branch based on partitioner and decoder type
         if self.partitioner is not None:
-            # Full path: partitioner → [codebook] → pooling → decoder
+            # Partitioner is enabled
             pipeline.append(PartitionerOp(self.partitioner))
             
-            if self.codebook is not None:
-                pipeline.append(CodebookOp(self.codebook))
-            
-            # Pool cluster features to graph features
-            pipeline.append(PoolingOp(self.pooling))
-            
+            # Check if decoder is MIL-based
+            if self._is_mil_decoder():
+                # MIL path: partitioner → MIL decoder
+                # MIL decoder handles pooling internally
+                # Codebook not supported with MIL (for now)
+                if self.codebook is not None:
+                    raise ValueError(
+                        "Codebook not yet supported with MIL decoder. "
+                        "Set codebooks.enabled=false when using MIL."
+                    )
+                # No explicit pooling step - MIL decoder handles it
+            else:
+                # Standard path: partitioner → [codebook] → pooling → decoder
+                if self.codebook is not None:
+                    pipeline.append(CodebookOp(self.codebook))
+                
+                # Pool cluster features to graph features
+                pipeline.append(PoolingOp(self.pooling))
         else:
-            # Simple path: pooling → decoder
+            # No partitioner: simple pooling → decoder
             pipeline.append(PoolingOp(self.pooling))
         
         # 3. Decoder (always present)
         pipeline.append(DecoderOp(self.decoder))
         
         return pipeline
+    
+    def _is_mil_decoder(self) -> bool:
+        """Check if decoder is MIL-based."""
+        from bioblobs.modules.decoders.mil_decoder import MILDecoder
+        return isinstance(self.decoder, MILDecoder)
     
     def _print_pipeline_info(self):
         """Print pipeline configuration for debugging."""
@@ -153,8 +170,15 @@ class BioBlobsFramework(nn.Module):
             print(f"Codebook: {type(self.codebook).__name__} (enabled)")
         else:
             print("Codebook: Disabled")
-        print(f"  - Using pooling: {self.pooling}")
-        print(f"Decoder: {type(self.decoder).__name__}")
+        
+        # Check if MIL decoder
+        if self._is_mil_decoder():
+            print("Decoder: MIL (Multiple Instance Learning)")
+            print(f"  - Combines attention-based pooling + classification")
+        else:
+            print(f"  - Using pooling: {self.pooling}")
+            print(f"Decoder: {type(self.decoder).__name__}")
+        
         print(f"  - Num classes: {self.num_classes}")
         
         print(f"\nPipeline ({len(self.pipeline)} operations):")

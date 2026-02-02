@@ -1,0 +1,200 @@
+"""
+Quick integration test for MIL decoder in BioBlobs framework.
+
+Tests that MIL decoder properly integrates with:
+- Framework pipeline detection
+- Partitioner output handling
+- Attention weight computation
+"""
+
+import torch
+import sys
+from pathlib import Path
+
+# Add project root to path
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from bioblobs.modules.decoders.mil_decoder import MILDecoder
+from bioblobs.modules.pipeline_ops import DecoderOp
+
+
+def test_mil_decoder_standalone():
+    """Test MIL decoder with synthetic partitioner output."""
+    print("="*70)
+    print("Test 1: MIL Decoder Standalone")
+    print("="*70)
+    
+    decoder = MILDecoder(input_dim=100, num_classes=3, dropout=0.1)
+    
+    # Simulate partitioner output for 3 proteins
+    # Protein 0: 5 clusters, Protein 1: 3 clusters, Protein 2: 7 clusters
+    cluster_features = torch.randn(15, 100)
+    cluster_batch = torch.tensor([0,0,0,0,0, 1,1,1, 2,2,2,2,2,2,2])
+    
+    # Create batch object
+    class Batch:
+        pass
+    
+    batch_data = Batch()
+    batch_data.cluster_features = cluster_features
+    batch_data.cluster_batch = cluster_batch
+    
+    # Forward pass
+    logits, extra = decoder(batch_data)
+    
+    # Check outputs
+    assert logits.shape == (3, 3), f"Expected logits shape (3, 3), got {logits.shape}"
+    assert 'attention_weights' in extra, "Missing attention_weights in extra"
+    assert 'cluster_mask' in extra, "Missing cluster_mask in extra"
+    
+    attention = extra['attention_weights']
+    mask = extra['cluster_mask']
+    num_clusters = extra['num_clusters_per_protein']
+    
+    print(f"✓ Logits shape: {logits.shape}")
+    print(f"✓ Attention shape: {attention.shape}")
+    print(f"✓ Clusters per protein: {num_clusters.tolist()}")
+    
+    # Verify attention normalization
+    for i in range(3):
+        n = num_clusters[i].item()
+        attn_sum = attention[i, :n].sum().item()
+        print(f"  Protein {i}: {n} clusters, attention sum = {attn_sum:.6f}")
+        assert abs(attn_sum - 1.0) < 1e-5, f"Attention not normalized for protein {i}"
+    
+    print("✓ All attention weights properly normalized!\n")
+
+
+def test_decoder_op_mil_detection():
+    """Test that DecoderOp correctly detects MIL decoder."""
+    print("="*70)
+    print("Test 2: DecoderOp MIL Detection")
+    print("="*70)
+    
+    # Create MIL decoder
+    mil_decoder = MILDecoder(input_dim=100, num_classes=3)
+    decoder_op = DecoderOp(mil_decoder)
+    
+    assert decoder_op.is_mil == True, "DecoderOp failed to detect MIL decoder"
+    print("✓ DecoderOp correctly detected MIL decoder")
+    
+    # Test with standard decoder
+    from bioblobs.modules.decoders.mlp_decoder import MLPDecoder
+    mlp_decoder = MLPDecoder(input_dim=100, num_classes=3)
+    decoder_op_mlp = DecoderOp(mlp_decoder)
+    
+    assert decoder_op_mlp.is_mil == False, "DecoderOp incorrectly detected MLP as MIL"
+    print("✓ DecoderOp correctly identified non-MIL decoder\n")
+
+
+def test_mil_gradient_flow():
+    """Test gradient flow through MIL decoder."""
+    print("="*70)
+    print("Test 3: Gradient Flow")
+    print("="*70)
+    
+    decoder = MILDecoder(input_dim=100, num_classes=3, dropout=0.1)
+    
+    # Create synthetic data
+    cluster_features = torch.randn(10, 100, requires_grad=True)
+    cluster_batch = torch.tensor([0,0,0, 1,1,1,1, 2,2,2])
+    
+    class Batch:
+        pass
+    batch_data = Batch()
+    batch_data.cluster_features = cluster_features
+    batch_data.cluster_batch = cluster_batch
+    
+    # Forward pass
+    logits, extra = decoder(batch_data)
+    
+    # Compute loss
+    labels = torch.tensor([0, 1, 2])
+    loss = torch.nn.functional.cross_entropy(logits, labels)
+    
+    # Backward pass
+    loss.backward()
+    
+    # Check gradients
+    assert cluster_features.grad is not None, "No gradient on cluster_features"
+    grad_norm = cluster_features.grad.norm().item()
+    print(f"✓ Gradient norm: {grad_norm:.4f}")
+    
+    # Check all decoder parameters have gradients
+    all_grads = all(p.grad is not None for p in decoder.parameters() if p.requires_grad)
+    assert all_grads, "Some decoder parameters missing gradients"
+    print("✓ All decoder parameters received gradients\n")
+
+
+def test_variable_cluster_counts():
+    """Test with edge cases (K=1, K=max, varying K)."""
+    print("="*70)
+    print("Test 4: Variable Cluster Counts")
+    print("="*70)
+    
+    decoder = MILDecoder(input_dim=50, num_classes=2)
+    
+    # Edge case 1: All proteins have 1 cluster
+    print("Testing K=1 for all proteins...")
+    cluster_features = torch.randn(4, 50)
+    cluster_batch = torch.tensor([0, 1, 2, 3])
+    
+    class Batch:
+        pass
+    batch_data = Batch()
+    batch_data.cluster_features = cluster_features
+    batch_data.cluster_batch = cluster_batch
+    
+    logits, extra = decoder(batch_data)
+    attention = extra['attention_weights']
+    
+    # Each protein should have attention=1.0 on its single cluster
+    assert torch.allclose(attention[:, 0], torch.ones(4)), "K=1 case failed"
+    print("  ✓ K=1 case passed")
+    
+    # Edge case 2: Highly variable cluster counts
+    print("Testing variable K (1, 5, 2, 10)...")
+    cluster_features = torch.randn(18, 50)
+    cluster_batch = torch.tensor(
+        [0] + [1]*5 + [2]*2 + [3]*10
+    )
+    batch_data.cluster_features = cluster_features
+    batch_data.cluster_batch = cluster_batch
+    
+    logits, extra = decoder(batch_data)
+    num_clusters = extra['num_clusters_per_protein']
+    
+    assert num_clusters.tolist() == [1, 5, 2, 10], "Cluster count mismatch"
+    print("  ✓ Variable K case passed")
+    print()
+
+
+if __name__ == "__main__":
+    print("\n" + "="*70)
+    print("MIL Integration Tests")
+    print("="*70 + "\n")
+    
+    try:
+        test_mil_decoder_standalone()
+        test_decoder_op_mil_detection()
+        test_mil_gradient_flow()
+        test_variable_cluster_counts()
+        
+        print("="*70)
+        print("✅ ALL TESTS PASSED!")
+        print("="*70)
+        print("\nMIL decoder is ready for use in the BioBlobs framework.")
+        print("Run training with: python run_bioblobs_mil.py\n")
+        
+    except AssertionError as e:
+        print("\n" + "="*70)
+        print("❌ TEST FAILED")
+        print("="*70)
+        print(f"Error: {e}\n")
+        raise
+    except Exception as e:
+        print("\n" + "="*70)
+        print("❌ UNEXPECTED ERROR")
+        print("="*70)
+        print(f"Error: {e}\n")
+        raise

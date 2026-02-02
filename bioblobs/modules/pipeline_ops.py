@@ -106,25 +106,40 @@ class DecoderOp:
     def __init__(self, decoder):
         """
         Args:
-            decoder: BaseDecoder instance
+            decoder: BaseDecoder instance (or MILDecoder)
         """
         self.decoder = decoder
+        self.is_mil = self._check_if_mil(decoder)
     
     def __call__(self, batch_data, extra):
         """
         Execute decoder operation.
         
         Args:
-            batch_data: Batch object with graph_features attribute
+            batch_data: Batch object with graph_features (standard)
+                       OR cluster_features + cluster_batch (MIL decoder)
             extra: Dict for auxiliary outputs
             
         Returns:
             logits: Classification logits [batch_size, num_classes]
-            extra: Unchanged
+            extra: Updated with MIL-specific outputs if applicable
         """
-        graph_features = batch_data.graph_features
-        logits = self.decoder(graph_features)
+        if self.is_mil:
+            # MIL decoder handles cluster features directly
+            # It expects batch_data.cluster_features and batch_data.cluster_batch
+            logits, mil_extra = self.decoder(batch_data)
+            extra.update(mil_extra)
+        else:
+            # Standard decoder expects pooled graph features
+            graph_features = batch_data.graph_features
+            logits = self.decoder(graph_features)
+        
         return logits, extra
+    
+    def _check_if_mil(self, decoder):
+        """Check if decoder is MIL-based."""
+        from bioblobs.modules.decoders.mil_decoder import MILDecoder
+        return isinstance(decoder, MILDecoder)
 
 
 class PartitionerOp:
@@ -147,11 +162,23 @@ class PartitionerOp:
             
         Returns:
             batch_data: Updated with cluster_features and cluster_batch
-            extra: Unchanged (for now)
+            extra: Updated with partitioner info for MIL decoder
         """
         # Call partitioner to pool node features → cluster features
         # Partitioner updates batch_data in-place and returns it
         batch_data = self.partitioner(batch_data)
+        
+        # Store partitioner info for downstream components (e.g., MIL decoder)
+        if hasattr(batch_data, 'cluster_batch') and batch_data.cluster_batch is not None:
+            batch_size = batch_data.cluster_batch.max().item() + 1
+            num_clusters = [
+                (batch_data.cluster_batch == i).sum().item() 
+                for i in range(batch_size)
+            ]
+            extra['partitioner_info'] = {
+                'cluster_batch': batch_data.cluster_batch,
+                'num_clusters_per_protein': num_clusters
+            }
         
         return batch_data, extra
 
