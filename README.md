@@ -21,15 +21,14 @@ pip install torch_geometric
 pip install pyg_lib torch_scatter torch_sparse torch_cluster torch_spline_conv -f https://data.pyg.org/whl/torch-2.7.0+cu128.html
 
 # Other dependencies
-pip install pytorch-lightning scikit-learn hydra-core omegaconf wandb tqdm numpy pandas matplotlib seaborn proteinshake 
+pip install -r requirements.txt
 ```
 
 ## Usage
 
 ### Baseline Lightning Training (Encoder + Decoder Only)
 
-`run_bioblobs_lightning.py` uses `conf/develop.yaml` by default.  
-To run the baseline setting (encoder + decoder only), use `conf/baseline_example.yaml`.
+To run the baseline setting (encoder + decoder only), use `conf/baseline_example.yaml`. This will download and preprocessed enzyme commission dataset in `./data/ec_proteinshake`. 
 
 Baseline run:
 

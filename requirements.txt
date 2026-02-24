@@ -1,0 +1,16 @@
+pytorch-lightning
+scikit-learn
+hydra-core
+omegaconf
+wandb
+loguru
+tqdm
+numpy
+pandas
+matplotlib
+seaborn
+proteinshake
+requests
+networkx
+biopython
+biopandas
