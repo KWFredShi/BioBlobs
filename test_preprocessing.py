@@ -42,7 +42,7 @@ def test_ec_preprocessing(cfg: DictConfig):
     
     # Test 2: Load dataset (with test_mode limiting samples)
     print("\n[2/6] Loading EC dataset (test mode: 10 samples per split)...")
-    train_ds, val_ds, test_ds, num_classes = get_dataset(dataset_config)
+    train_ds, val_ds, test_ds, num_classes = get_dataset(cfg)
     print(f"  ✓ Loaded: {len(train_ds)} train, {len(val_ds)} val, {len(test_ds)} test")
     print(f"  ✓ Number of classes: {num_classes}")
     

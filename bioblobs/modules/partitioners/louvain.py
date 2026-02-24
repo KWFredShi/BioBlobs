@@ -44,19 +44,22 @@ class LouvainPartitioner(BasePartitioner):
         """
         super().__init__(pooling=pooling)
         
-        # Select scatter function based on pooling type
-        if pooling == 'mean':
-            self.scatter_fn = scatter_mean
-        elif pooling == 'max':
-            self.scatter_fn = lambda src, index, dim: scatter_max(src, index, dim)[0]
-        elif pooling == 'sum':
-            self.scatter_fn = scatter_sum
-        else:
+        if pooling not in {'mean', 'max', 'sum'}:
             logger.warning(f"Unknown pooling type '{pooling}', defaulting to 'mean'")
-            self.scatter_fn = scatter_mean
             self.pooling = 'mean'
         
         logger.info(f"LouvainPartitioner initialized with pooling='{self.pooling}'")
+
+    def _pool(self, src, index, dim=0, dim_size=None):
+        """Pool values by index with configured aggregation."""
+        if self.pooling == 'mean':
+            return scatter_mean(src, index, dim=dim, dim_size=dim_size)
+        if self.pooling == 'max':
+            pooled = scatter_max(src, index, dim=dim, dim_size=dim_size)[0]
+            if pooled.is_floating_point():
+                pooled = torch.nan_to_num(pooled, nan=0.0, posinf=0.0, neginf=0.0)
+            return pooled
+        return scatter_sum(src, index, dim=dim, dim_size=dim_size)
     
     def forward(self, batch_data):
         """
@@ -95,6 +98,18 @@ class LouvainPartitioner(BasePartitioner):
         
         partition = batch_data.partition
         
+        # Keep only valid nodes for cluster pooling (partition >= 0).
+        # Nodes with -1 are masked out during offline partition generation.
+        valid_mask = partition >= 0
+        if not valid_mask.any():
+            logger.warning(
+                "All partition assignments are -1 in current batch. "
+                "Falling back to node-level features (each node is a cluster)."
+            )
+            batch_data.cluster_features = node_features
+            batch_data.cluster_batch = batch
+            return batch_data
+
         # --- Stage 1: Create global cluster IDs ---
         # partition contains LOCAL cluster IDs (0-based per graph)
         # We need to offset them to create unique global cluster IDs across the batch
@@ -108,23 +123,29 @@ class LouvainPartitioner(BasePartitioner):
             num_clusters_per_graph.cumsum(dim=0)[:-1]
         ])
         
-        # Map each node to its graph's offset
+        # Map each VALID node to its graph offset and create global cluster IDs
         graph_offsets_per_node = cluster_offsets[batch]
-        
-        # Create global cluster IDs
-        global_cluster_ids = partition + graph_offsets_per_node
-        
-        # --- Stage 2: Pool nodes to clusters ---
-        cluster_features = self.scatter_fn(node_features, global_cluster_ids, dim=0)
-        
-        # Create batch indices for clusters
-        # Each cluster belongs to the graph that its nodes came from
-        cluster_batch = self.scatter_fn(
-            batch.float().unsqueeze(-1), 
-            global_cluster_ids, 
-            dim=0
-        ).long().squeeze(-1)
-        
+        global_cluster_ids = partition[valid_mask] + graph_offsets_per_node[valid_mask]
+
+        # --- Stage 2: Pool valid nodes to clusters ---
+        num_total_clusters = int(num_clusters_per_graph.sum().item())
+        cluster_features = self._pool(
+            node_features[valid_mask],
+            global_cluster_ids,
+            dim=0,
+            dim_size=num_total_clusters,
+        )
+        if cluster_features.is_floating_point():
+            cluster_features = torch.nan_to_num(
+                cluster_features, nan=0.0, posinf=0.0, neginf=0.0
+            )
+
+        # Build cluster -> graph mapping directly from per-graph cluster counts.
+        batch_size = num_clusters_per_graph.shape[0]
+        cluster_batch = torch.arange(
+            batch_size, device=batch.device, dtype=torch.long
+        ).repeat_interleave(num_clusters_per_graph)
+
         # Store results on batch_data
         batch_data.cluster_features = cluster_features
         batch_data.cluster_batch = cluster_batch

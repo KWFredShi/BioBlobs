@@ -662,38 +662,25 @@ def load_from_pdb_csv_structure(cfg):
                 )
                 structure["label"] = 0  # Default to 0 if not enough levels
 
-    # Load or generate partitions for each split (if partitioner enabled)
-    logger.info("Checking for partitions...")
-    for split_name in ["train", "val", "test"]:
-        partitions = load_or_generate_partitions(cfg, structures, split_name)
-        
-        # Attach partitions to structures
-        if partitions is not None:
-            logger.info(f"Attaching partitions to {split_name} structures...")
-            split_structures = structures[split_name]
-            
-            if len(partitions) != len(split_structures):
-                logger.error(
-                    f"Partition count mismatch for {split_name}: "
-                    f"{len(partitions)} partitions vs {len(split_structures)} structures"
-                )
-                # Don't attach mismatched partitions
-                continue
-            
-            for structure, partition in zip(split_structures, partitions):
-                structure["partition"] = partition
-            
-            logger.success(f"Attached {len(partitions)} partitions to {split_name} structures")
-
     # Load/generate partitions if partitioner is enabled
     if cfg.get('partitioners', {}).get('enabled', False):
         logger.info("\nLoading/generating Louvain partitions...")
         for split_name in ["train", "val", "test"]:
             partitions = load_or_generate_partitions(cfg, structures, split_name)
+
             if partitions is not None:
-                # Attach partitions to structures
-                for structure, partition in zip(structures[split_name], partitions):
-                    structure['partition'] = partition
+                split_structures = structures[split_name]
+
+                if len(partitions) != len(split_structures):
+                    logger.error(
+                        f"Partition count mismatch for {split_name}: "
+                        f"{len(partitions)} partitions vs {len(split_structures)} structures"
+                    )
+                    continue
+
+                for structure, partition in zip(split_structures, partitions):
+                    structure["partition"] = partition
+
                 logger.success(f"  {split_name}: {len(partitions)} partitions attached")
     else:
         logger.info("Partitioner disabled, skipping partition generation")

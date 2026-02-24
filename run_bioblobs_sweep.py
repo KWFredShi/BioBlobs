@@ -104,7 +104,7 @@ def train_with_config(config: dict = None):
     print("\n" + "=" * 70)
     logger.info("Loading Datasets")
     print("=" * 70)
-    train_dataset, val_dataset, test_dataset, num_classes = get_dataset(cfg.datasets)
+    train_dataset, val_dataset, test_dataset, num_classes = get_dataset(cfg)
     logger.success("Train: {} samples", len(train_dataset))
     logger.success("Val: {} samples", len(val_dataset))
     logger.success("Test: {} samples", len(test_dataset))

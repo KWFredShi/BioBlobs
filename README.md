@@ -54,15 +54,57 @@ Notes:
 
 ### Partitioner + Multiple Instance Learning Training 
 
+Use the MIL configuration to train/test on EC with:
+
+```bash
+python run_bioblobs_mil.py
+```
+
+This uses `conf/config_mil.yaml`, which enables:
+- `encoders=gvp`
+- `partitioners=louvain`
+- `decoders=mil`
+- `codebooks=none`
+
+By default, dataset config may run in test mode depending on `conf/datasets/ec.yaml`.
+For a full EC run:
+
+```bash
+python run_bioblobs_mil.py \
+  datasets.test_mode=false \
+  training.epochs=100 \
+  training.batch_size=128 \
+  training.num_workers=8 \
+  wandb.job_name=mil_ec_full
+```
+
+Notes:
+- The script runs both training and test (`fit` then `test`) in one command.
+- Louvain partitions are loaded/generated automatically and cached under `datasets.data_dir/louvain_partition_cache`.
+- MIL decoder returns attention weights (`return_attention=true`) for blob-level interpretability.
+- Enable W&B with `wandb.use_wandb=true`.
+
 ## Development
 
 ### Add New Encoders
 
 To add encoder backbones (for example, `GearNet`) and validate them quickly with baseline settings, follow:
 
-- [Add_New_Encoders.md](Add_New_Encoders.md)
+- [TODO/Add_New_Encoders.md](TODO/Add_New_Encoders.md)
 
 This guide covers:
 - Required files to implement (`conf/encoders`, encoder module, dataset featurization in `proteinshake_dataset.py`)
 - How to wire encoder config + dataset encoder selection together
 - Smoke-test and baseline validation commands
+
+### Add New Partitioners
+
+To add partitioners (for example, soft clustering with DiffPool-style assignment), follow:
+
+- [TODO/Add_New_Partitioner.md](TODO/Add_New_Partitioner.md)
+
+This guide covers:
+- Required files for a new partitioner module + config
+- Interface contract (`cluster_features`, `cluster_batch`)
+- Soft clustering example and optional partitioner-specific losses
+- Smoke-test and MIL/baseline validation commands
