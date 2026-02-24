@@ -76,7 +76,7 @@ def main(cfg: DictConfig):
     logger.success("Trainable parameters: {:,}", trainable_params)
 
     # Setup WandB logger (optional)
-    use_wandb = cfg.training.get("use_wandb", False)
+    use_wandb = cfg.get("wandb", {}).get("use_wandb", cfg.training.get("use_wandb", False))
     wandb_logger = None
     if use_wandb:
         # Use global W&B configuration

@@ -15,6 +15,7 @@ defaults:
 wandb:
   project_name: BioBlobs
   job_name: mil_experiment
+  use_wandb: false
 
 # Hydra configuration
 hydra:

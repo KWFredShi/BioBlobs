@@ -1,0 +1,31 @@
+defaults:
+  - datasets: ec
+  - encoders: gvp
+  - partitioners: none
+  - codebooks: none
+  - decoders: mlp
+  - training: baseline
+  - tasks: multi-class
+  - _self_
+
+# W&B configuration (global)
+wandb:
+  project_name: BioBlobs
+  job_name: lightning_baseline
+  use_wandb: false
+
+# Hydra configuration
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ./outputs/${wandb.job_name}/${now:%Y-%m-%d_%H-%M-%S}
+  output_subdir: null
+
+# Baseline path uses graph-level pooling after encoder
+pooling: mean
+
+# Override selected dataset defaults for a full baseline run
+datasets:
+  test_mode: false
+  edge_types: knn_30

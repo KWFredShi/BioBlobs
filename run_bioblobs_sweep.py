@@ -84,7 +84,9 @@ def train_with_config(config: dict = None):
         logger.info("  - decoders.drop_rate: {}", sweep_config['decoder_drop_rate'])
     
     # Force W&B logging for sweep
-    cfg.training.use_wandb = True
+    if "wandb" not in cfg:
+        cfg.wandb = {}
+    cfg.wandb.use_wandb = True
     
     OmegaConf.set_struct(cfg, True)  # Re-enable struct mode
     logger.success("✓ Config overridden from sweep parameters")

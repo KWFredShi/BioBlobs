@@ -11,7 +11,8 @@ defaults:
 # W&B configuration (global)
 wandb:
   project_name: BioBlobs
-  job_name: develop  # Descriptive name for this specific run
+  job_name: baseline_ex
+  use_wandb: false
 
 # Hydra configuration
 hydra:
@@ -28,4 +29,3 @@ train:
   batch_size: 128
   num_workers: 32
   seed: 42 
-
