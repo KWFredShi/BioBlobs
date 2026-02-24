@@ -108,3 +108,15 @@ This guide covers:
 - Interface contract (`cluster_features`, `cluster_batch`)
 - Soft clustering example and optional partitioner-specific losses
 - Smoke-test and MIL/baseline validation commands
+
+### Add New Classification Tasks
+
+To add new protein-wise classification tasks while reusing the current `ec_proteinshake` format, follow:
+
+- [TODO/ADD_New_Classification_Task.md](TODO/ADD_New_Classification_Task.md)
+
+This guide covers:
+- Required dataset layout (`pdb/`, split CSVs, `labels.csv`, `token_maps.json`)
+- Label/token-map conventions with `ec_level`
+- Baseline and MIL training commands
+- Cache hygiene and validation checks
