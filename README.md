@@ -30,7 +30,7 @@ pip install -r requirements.txt
 
 To run the baseline setting (encoder + decoder only), use `conf/baseline_example.yaml`. This will download and preprocessed enzyme commission dataset in `./data/ec_proteinshake`. 
 
-Baseline run:
+First baseline run for testing and downloading dataset:
 
 ```bash
 python run_bioblobs_lightning.py --config-name baseline_example
@@ -51,3 +51,17 @@ Notes:
 - `baseline_example.yaml` sets `partitioners=none`, `codebooks=none`, `encoders=gvp`, `decoders=mlp`, and `pooling=mean`.
 - `baseline_example.yaml` also overrides dataset defaults to `datasets.test_mode=false` and `datasets.edge_types=knn_30`.
 - Enable W&B explicitly with `wandb.use_wandb=true` (default is `false`).
+
+
+## Development
+
+### Add New Encoders
+
+To add encoder backbones (for example, `GearNet`) and validate them quickly with baseline settings, follow:
+
+- [Add_New_Encoders.md](Add_New_Encoders.md)
+
+This guide covers:
+- Required files to implement (`conf/encoders`, encoder module, dataset featurization in `proteinshake_dataset.py`)
+- How to wire encoder config + dataset encoder selection together
+- Smoke-test and baseline validation commands
