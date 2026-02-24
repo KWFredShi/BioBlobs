@@ -1,0 +1,19 @@
+# MIL Decoder Configuration
+# Multiple Instance Learning decoder for blob-based protein classification
+
+_target_: bioblobs.modules.decoders.mil_decoder.MILDecoder
+
+# Embedding dimension (auto-wired from encoder output)
+# embedding_dim: ${encoders.output_dim}
+
+# Number of classes (auto-wired from task)
+# num_classes: ${task.num_classes}
+
+# Dropout rate for regularization
+dropout: 0.1
+
+# Return attention weights for interpretability analysis
+return_attention: true
+
+# Maximum number of clusters (null = auto-detect from batch)
+max_clusters: null

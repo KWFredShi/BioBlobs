@@ -1,0 +1,18 @@
+# Louvain Partitioner Configuration
+_target_: bioblobs.modules.partitioners.louvain.LouvainPartitioner
+name: louvain
+enabled: true
+pooling: mean  # 'mean', 'max', or 'sum' aggregation
+# Parallel Processing Settings
+num_workers: 64  # Number of parallel workers (null = use all CPU cores)
+batch_size: null  # Batch size per worker (null = auto-determine based on dataset size)
+
+# Louvain Algorithm Settings
+seed: 0  # Random seed for reproducible Louvain community detection
+use_mask: true  # Whether to use node mask when partitioning (if available)
+
+# Caching Configuration
+cache:
+  enabled: true  # Enable/disable partition caching
+  cache_dir: louvain_partition_cache  # Directory name relative to data_dir
+  overwrite: false  # If true, recompute even if cache existsz

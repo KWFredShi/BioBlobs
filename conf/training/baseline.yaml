@@ -1,0 +1,8 @@
+batch_size: 128
+num_workers: 4
+seed: 42
+epochs: 10
+lr: 1e-3
+use_cosine_schedule: true
+warmup_epochs: 5
+use_wandb: false

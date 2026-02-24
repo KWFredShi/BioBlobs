@@ -1,0 +1,31 @@
+defaults:
+  - datasets: ec
+  - encoders: gvp
+  - partitioners: louvain  # Louvain community detection partitioner
+  - codebooks: none        # Disabled for simple validation
+  - decoders: mlp
+  - training: baseline
+  - tasks: multi-class
+  - _self_
+
+# W&B configuration (global)
+wandb:
+  project_name: BioBlobs
+  job_name: develop  # Descriptive name for this specific run
+
+# Hydra configuration
+hydra:
+  job:
+    chdir: false  # Change to run directory (saves outputs in run.dir automatically)
+  run:
+    dir: ./outputs/${wandb.job_name}/${now:%Y-%m-%d_%H-%M-%S}
+  output_subdir: null
+
+# Pooling strategy when partitioner is disabled
+pooling: mean
+
+train:
+  batch_size: 128
+  num_workers: 32
+  seed: 42 
+
