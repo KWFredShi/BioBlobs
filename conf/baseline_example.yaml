@@ -28,4 +28,4 @@ pooling: mean
 # Override selected dataset defaults for a full baseline run
 datasets:
   test_mode: false
-  edge_types: knn_30
+  edge_types: eps_8

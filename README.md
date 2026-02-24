@@ -5,28 +5,28 @@
 
 ## Installation
 
-Create environment:
+Create and activate a local uv virtual environment in this codebase:
 ```bash
-conda create -n bioblobs python=3.12
-conda activate bioblobs
+uv venv .venv --python 3.12
+source .venv/bin/activate
 ```
 
 Install dependencies:
 ```bash
 # PyTorch with CUDA 12.8
-pip install torch==2.7.0 torchvision==0.22.0 torchaudio==2.7.0 --index-url https://download.pytorch.org/whl/cu128
+uv pip install torch==2.7.0 torchvision==0.22.0 torchaudio==2.7.0 --index-url https://download.pytorch.org/whl/cu128
 
 # PyTorch Geometric
-pip install torch_geometric
-pip install pyg_lib torch_scatter torch_sparse torch_cluster torch_spline_conv -f https://data.pyg.org/whl/torch-2.7.0+cu128.html
+uv pip install torch_geometric
+uv pip install pyg_lib torch_scatter torch_sparse torch_cluster torch_spline_conv -f https://data.pyg.org/whl/torch-2.7.0+cu128.html
 
 # Other dependencies
-pip install -r requirements.txt
+uv pip install -r requirements.txt
 ```
 
 ## Usage
 
-### Baseline Lightning Training (Encoder + Decoder Only)
+### Baseline Training (Encoder + Decoder Only)
 
 To run the baseline setting (encoder + decoder only), use `conf/baseline_example.yaml`. This will download and preprocessed enzyme commission dataset in `./data/ec_proteinshake`. 
 
@@ -52,6 +52,7 @@ Notes:
 - `baseline_example.yaml` also overrides dataset defaults to `datasets.test_mode=false` and `datasets.edge_types=knn_30`.
 - Enable W&B explicitly with `wandb.use_wandb=true` (default is `false`).
 
+### Partitioner + Multiple Instance Learning Training 
 
 ## Development
 
