@@ -1,9 +1,12 @@
 _target_: bioblobs.modules.encoders.gvp_encoder.GVP_encoder
 node_in_dim: [6, 3]
 node_h_dim: [100, 16]
-edge_in_dim: [32, 1]
+edge_in_dim: [32, 1]  # edge_in_dim[0] must equal num_rbf + num_positional_embeddings
 edge_h_dim: [32, 1]
 num_layers: 3
 drop_rate: 0.1
 pooling: sum
 seq_in: false
+# Featurization params (GVP-specific, read by GVPFeaturizer.from_config)
+num_rbf: 16
+num_positional_embeddings: 16

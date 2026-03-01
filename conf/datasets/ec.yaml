@@ -16,8 +16,4 @@ preprocessing:
   min_backbone_completion: 0.95  # Filter proteins with <50% complete backbone
   num_workers: 32  # Number of parallel workers for PDB parsing (set to 1 to disable)
   
-# GVP encoder params (usually not changed)
-num_rbf: 16
-num_positional_embeddings: 16
-
 device: cpu

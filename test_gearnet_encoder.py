@@ -18,6 +18,7 @@ from omegaconf import OmegaConf
 
 from bioblobs.datasets import get_dataset
 from bioblobs.datasets.proteinshake_dataset import ProteinClassificationDataset
+from bioblobs.datasets.featurizers import build_featurizer
 from bioblobs.modules.encoders.gearnet_encoder import (
     GearNetEncoder,
     GearNetEdgeEncoder,
@@ -69,12 +70,15 @@ def _synthetic_graph(num_nodes: int):
 
 
 def test_gearnet_featurization():
-    cfg = {
-        "encoder": "gearnet",
-        "edge_types": "knn_2",
-        "device": "cpu",
-    }
-    dataset = ProteinClassificationDataset([_toy_protein()], num_classes=2, cfg=cfg)
+    cfg = OmegaConf.create({
+        "datasets": {
+            "encoder": "gearnet",
+            "edge_types": "knn_2",
+            "device": "cpu",
+        },
+    })
+    featurizer = build_featurizer(cfg)
+    dataset = ProteinClassificationDataset([_toy_protein()], num_classes=2, featurizer=featurizer)
     data = dataset[0]
 
     required_keys = [
