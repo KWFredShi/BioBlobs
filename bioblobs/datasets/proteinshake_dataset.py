@@ -130,13 +130,14 @@ class ProteinClassificationDataset(data.Dataset):
     def __getitem__(self, i):
         if self.encoder == "gvp":
             return self._featurize_as_graph_gvp(self.data_list[i])
-        elif self.encoder == "gearnet":
-            raise NotImplementedError("GearNet encoder is not yet implemented")
+        elif self.encoder in ("gearnet", "gearnet_edge"):
+            return self._featurize_as_graph_gearnet(self.data_list[i])
         elif self.encoder == "esm":
             raise NotImplementedError("ESM encoder is not yet implemented")
         else:
             raise ValueError(
-                f"Unknown encoder: {self.encoder}. Supported encoders: 'gvp', 'gearnet', 'esm'"
+                f"Unknown encoder: {self.encoder}. "
+                f"Supported encoders: 'gvp', 'gearnet', 'gearnet_edge', 'esm'"
             )
 
     def _featurize_as_graph_gvp(self, protein):
@@ -215,6 +216,132 @@ class ProteinClassificationDataset(data.Dataset):
         if "partition" in protein and protein["partition"] is not None:
             data.partition = protein["partition"]
         
+        return data
+
+    def _featurize_as_graph_gearnet(self, protein):
+        name = protein["name"]
+        with torch.no_grad():
+            coords = torch.as_tensor(
+                protein["coords"], device=self.device, dtype=torch.float32
+            )
+            seq = torch.as_tensor(
+                [self.letter_to_num.get(a, 20) for a in protein["seq"]],
+                device=self.device,
+                dtype=torch.long,
+            )
+
+            assert len(seq) == coords.shape[0], (
+                f"Sequence length {len(seq)} doesn't match coords {coords.shape[0]} for {name}. "
+                f"This should be handled by extract_backbone_coords()."
+            )
+
+            mask = torch.isfinite(coords.sum(dim=(1, 2)))
+            coords[~mask] = np.inf
+            X_ca = coords[:, 1]
+            num_nodes = seq.size(0)
+
+            # Build directed sequential edges for offsets: -2, -1, +1, +2.
+            seq_edge_src = []
+            seq_edge_dst = []
+            seq_edge_type = []
+            node_idx = torch.arange(num_nodes, device=self.device, dtype=torch.long)
+            for rel_id, offset in enumerate([-2, -1, 1, 2]):
+                dst = node_idx + offset
+                valid = (dst >= 0) & (dst < num_nodes)
+                if valid.any():
+                    src_valid = node_idx[valid]
+                    dst_valid = dst[valid]
+                    seq_edge_src.append(src_valid)
+                    seq_edge_dst.append(dst_valid)
+                    seq_edge_type.append(
+                        torch.full(
+                            (src_valid.size(0),),
+                            rel_id,
+                            device=self.device,
+                            dtype=torch.long,
+                        )
+                    )
+
+            if seq_edge_src:
+                seq_edge_index = torch.stack(
+                    [torch.cat(seq_edge_src), torch.cat(seq_edge_dst)], dim=0
+                )
+                seq_edge_type = torch.cat(seq_edge_type, dim=0)
+            else:
+                seq_edge_index = torch.empty(
+                    (2, 0), device=self.device, dtype=torch.long
+                )
+                seq_edge_type = torch.empty((0,), device=self.device, dtype=torch.long)
+
+            # Build spatial edges from configured graph method, as in GVP path.
+            if num_nodes <= 1:
+                spatial_edge_index = torch.empty(
+                    (2, 0), device=self.device, dtype=torch.long
+                )
+            elif self.edge_method == "knn":
+                k = min(self.edge_value, num_nodes - 1)
+                if k <= 0:
+                    spatial_edge_index = torch.empty(
+                        (2, 0), device=self.device, dtype=torch.long
+                    )
+                else:
+                    spatial_edge_index = torch_cluster.knn_graph(X_ca, k=k)
+            elif self.edge_method == "eps":
+                spatial_edge_index = torch_cluster.radius_graph(X_ca, r=self.edge_value)
+            else:
+                raise ValueError(f"Unknown edge method: {self.edge_method}")
+
+            spatial_edge_type = torch.full(
+                (spatial_edge_index.size(1),),
+                4,
+                device=self.device,
+                dtype=torch.long,
+            )
+
+            edge_index = torch.cat([seq_edge_index, spatial_edge_index], dim=1)
+            edge_type = torch.cat([seq_edge_type, spatial_edge_type], dim=0)
+
+            # Node features: one-hot amino acid identity (21 classes incl. X).
+            node_feat = F.one_hot(seq, num_classes=self.num_amino_acids).float()
+
+            src_idx = edge_index[0]
+            dst_idx = edge_index[1]
+            seq_dist = (src_idx - dst_idx).abs().clamp(max=10)
+            spatial_dist = (X_ca[src_idx] - X_ca[dst_idx]).norm(dim=-1, keepdim=True)
+
+            # Edge features: [src_aa, dst_aa, relation, |i-j|, euclidean_distance]
+            edge_feat = torch.cat(
+                [
+                    F.one_hot(seq[src_idx], num_classes=self.num_amino_acids).float(),
+                    F.one_hot(seq[dst_idx], num_classes=self.num_amino_acids).float(),
+                    F.one_hot(edge_type, num_classes=5).float(),
+                    F.one_hot(seq_dist, num_classes=11).float(),
+                    spatial_dist,
+                ],
+                dim=-1,
+            )
+
+            node_feat, edge_feat = map(torch.nan_to_num, (node_feat, edge_feat))
+
+            label = protein.get("label", 0)
+            y = torch.tensor(label, dtype=torch.long, device=self.device)
+
+        data = torch_geometric.data.Data(
+            x=X_ca,
+            seq=seq,
+            name=name,
+            resnum=protein["resnum"],
+            node_feat=node_feat,
+            edge_index=edge_index,
+            edge_feat=edge_feat,
+            edge_type=edge_type,
+            mask=mask,
+            y=y,
+        )
+
+        if "partition" in protein and protein["partition"] is not None:
+            data.partition = protein["partition"]
+
         return data
 
     def _dihedrals(self, X, eps=1e-7):

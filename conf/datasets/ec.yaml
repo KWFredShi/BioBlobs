@@ -6,8 +6,9 @@ test_mode: true
 edge_types: eps_8 # when changed, need to remove cache folder
 ec_level: 1  # EC hierarchy level (1-4): 1=main class, 2=subclass, 3=sub-subclass, 4=specific enzyme
 
-# Encoder configuration
-encoder: gvp  # Future: 'gearnet', 'esm'
+# Encoder selection — must match datasets.encoder
+# Options: 'gvp' | 'gearnet' | 'gearnet_edge' | 'esm'
+encoder: gvp
 
 # Preprocessing parameters
 preprocessing:
