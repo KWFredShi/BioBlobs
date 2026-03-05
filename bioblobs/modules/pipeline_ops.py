@@ -179,6 +179,21 @@ class PartitionerOp:
                 'cluster_batch': batch_data.cluster_batch,
                 'num_clusters_per_protein': num_clusters
             }
+
+        if hasattr(batch_data, 'diffpool_loss'):
+            extra['partitioner_loss'] = batch_data.diffpool_loss
+
+        if hasattr(batch_data, 'diffpool_entropy_loss'):
+            extra['partitioner_metrics'] = {
+                'diffpool_entropy_loss': batch_data.diffpool_entropy_loss,
+                'diffpool_link_loss': batch_data.diffpool_link_loss,
+                'diffpool_avg_clusters': (
+                    batch_data.diffpool_num_clusters_per_graph.float().mean()
+                ),
+                'diffpool_avg_assignment_confidence': (
+                    batch_data.diffpool_avg_assignment_confidence
+                ),
+            }
         
         return batch_data, extra
 

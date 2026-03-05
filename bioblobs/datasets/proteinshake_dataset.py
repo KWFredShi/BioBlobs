@@ -454,9 +454,13 @@ def load_from_pdb_csv_structure(cfg):
                 )
                 structure["label"] = 0  # Default to 0 if not enough levels
 
-    # Load/generate partitions if partitioner is enabled
-    if cfg.get('partitioners', {}).get('enabled', False):
-        logger.info("\nLoading/generating Louvain partitions...")
+    # Load/generate partitions only for hard / precomputed partitioners.
+    partitioner_cfg = cfg.get('partitioners', {})
+    if (
+        partitioner_cfg.get('enabled', False)
+        and partitioner_cfg.get('requires_precomputed_partitions', False)
+    ):
+        logger.info("\nLoading/generating precomputed partitions...")
         for split_name in ["train", "val", "test"]:
             partitions = load_or_generate_partitions(cfg, structures, split_name)
 
@@ -475,7 +479,13 @@ def load_from_pdb_csv_structure(cfg):
 
                 logger.success(f"  {split_name}: {len(partitions)} partitions attached")
     else:
-        logger.info("Partitioner disabled, skipping partition generation")
+        if partitioner_cfg.get('enabled', False):
+            logger.info(
+                "Selected partitioner learns partitions on the fly, skipping "
+                "precomputed partition generation"
+            )
+        else:
+            logger.info("Partitioner disabled, skipping partition generation")
     
     from .featurizers import build_featurizer
     featurizer = build_featurizer(cfg)
@@ -604,6 +614,13 @@ def load_or_generate_partitions(cfg, structures_dict, split_set: str):
     # Check if partitioner is enabled
     if not cfg.partitioners.get('enabled', False):
         logger.info("Partitioner disabled, skipping partition loading")
+        return None
+
+    if not cfg.partitioners.get('requires_precomputed_partitions', False):
+        logger.info(
+            "Selected partitioner does not require precomputed partitions, "
+            "skipping partition loading"
+        )
         return None
     
     cache_path = get_partition_cache_path(cfg, split_set)

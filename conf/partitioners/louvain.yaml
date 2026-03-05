@@ -2,6 +2,7 @@
 _target_: bioblobs.modules.partitioners.louvain.LouvainPartitioner
 name: louvain
 enabled: true
+requires_precomputed_partitions: true
 pooling: mean  # 'mean', 'max', or 'sum' aggregation
 # Parallel Processing Settings
 num_workers: 64  # Number of parallel workers (null = use all CPU cores)

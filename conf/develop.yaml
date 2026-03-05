@@ -1,7 +1,7 @@
 defaults:
   - datasets: ec
   - encoders: gvp
-  - partitioners: louvain  # Louvain community detection partitioner
+  - partitioners: diffpool  # Learned soft partitioner
   - codebooks: none        # Disabled for simple validation
   - decoders: mlp
   - training: baseline

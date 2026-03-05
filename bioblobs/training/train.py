@@ -211,7 +211,16 @@ class BioBlobsLightningModule(pl.LightningModule):
         
         # Log partitioner metrics if enabled
         if self.has_partitioner:
-            pass
+            partitioner_metrics = self._compute_partitioner_metrics(extra)
+            if partitioner_metrics is not None:
+                for metric_name, metric_value in partitioner_metrics.items():
+                    self.log(
+                        f'train_{metric_name}',
+                        metric_value,
+                        on_step=True,
+                        on_epoch=True,
+                        batch_size=batch_size,
+                    )
         return loss
     
     def validation_step(self, batch, batch_idx):
@@ -347,7 +356,7 @@ class BioBlobsLightningModule(pl.LightningModule):
         return acc
     
     def _compute_partitioner_loss(self, extra: dict) -> torch.Tensor:
-        pass
+        return extra.get('partitioner_loss')
     
     def _compute_partitioner_metrics(self, extra: dict) -> dict:
-        pass
+        return extra.get('partitioner_metrics')

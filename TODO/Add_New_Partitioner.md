@@ -33,7 +33,8 @@ Your partitioner should inherit `BasePartitioner` (`bioblobs/modules/partitioner
 Required input attributes:
 - `batch_data.node_features` shape `[num_nodes, D]`
 - `batch_data.batch` shape `[num_nodes]`
-- Optional: `batch_data.partition`, `batch_data.edge_index`, `batch_data.mask`
+- Conditional: `batch_data.edge_index` for graph-aware learned partitioners
+- Optional: `batch_data.partition`, `batch_data.mask`
 
 Required output attributes:
 - `batch_data.cluster_features` shape `[num_clusters_total, D_out]`
@@ -179,7 +180,7 @@ python run_bioblobs_mil.py \
 
 ## 7) Optional: Add Partitioner Losses To Training
 
-Current Lightning hooks exist but are placeholders:
+Current Lightning hooks should receive partitioner outputs via `extra`:
 - `BioBlobsLightningModule._compute_partitioner_loss`
 - `BioBlobsLightningModule._compute_partitioner_metrics`
 

@@ -173,7 +173,7 @@ The framework uses callable pipeline operations defined in `modules/pipeline_ops
 - **EncoderOp**: Executes encoder, adds `node_features` to batch_data
 - **PoolingOp**: Pools node features to graph level, adds `graph_features`
 - **DecoderOp**: Decodes graph features to logits
-- **PartitionerOp**: (stub) For hierarchical partitioning
+- **PartitionerOp**: Runs the partitioner and forwards partitioner losses / metrics
 - **CodebookOp**: (stub) For vector quantization
 
 Each operation has signature: `(batch_data, extra) → (result, extra)`
@@ -202,7 +202,7 @@ Components are selected via the main config file:
 # conf/develop.yaml
 defaults:
   - encoders: gvp           # Select encoder
-  - partitioners: none      # Disable partitioner
+  - partitioners: diffpool  # Default learned partitioner
   - codebooks: none         # Disable codebook
   - decoders: mlp          # Select decoder
 

@@ -7,6 +7,7 @@ Partitioners transform node-level features into cluster-level features.
 
 import torch.nn as nn
 from abc import ABC, abstractmethod
+from typing import List, Optional, Sequence
 
 
 class BasePartitioner(nn.Module, ABC):
@@ -18,8 +19,11 @@ class BasePartitioner(nn.Module, ABC):
     
     Expected Input (batch_data attributes):
         - node_features: [num_nodes, feature_dim] - Node embeddings from encoder
-        - partition: [num_nodes] - Local cluster IDs (0-based per graph)
         - batch: [num_nodes] - Graph assignment for each node
+        - (optional) edge_index: [2, num_edges] - Graph connectivity for learned
+          graph-aware partitioners such as DiffPool
+        - (optional) partition: [num_nodes] - Local cluster IDs for hard /
+          precomputed partitioners such as Louvain
         - (optional) mask: [num_nodes] - Valid node mask
     
     Expected Output (updated batch_data attributes):
@@ -68,18 +72,31 @@ class BasePartitioner(nn.Module, ABC):
             str: Pooling type ('mean', 'max', 'sum')
         """
         return self.pooling
+
+    def get_required_features(self) -> List[str]:
+        """
+        Get the batch_data features required by this partitioner.
+
+        Returns:
+            List[str]: Required batch_data attribute names
+        """
+        return ['node_features', 'batch']
     
-    def _validate_inputs(self, batch_data):
+    def _validate_inputs(
+        self, batch_data, required: Optional[Sequence[str]] = None
+    ):
         """
         Validate that batch_data has required attributes.
         
         Args:
             batch_data: Batch object to validate
+            required: Optional explicit list of required attributes. Defaults to
+                self.get_required_features().
         
         Raises:
             AttributeError: If required attributes are missing
         """
-        required = ['node_features', 'batch']
+        required = list(required or self.get_required_features())
         for attr in required:
             if not hasattr(batch_data, attr):
                 raise AttributeError(

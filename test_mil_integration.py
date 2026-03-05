@@ -10,12 +10,14 @@ Tests that MIL decoder properly integrates with:
 import torch
 import sys
 from pathlib import Path
+from torch_geometric.data import Batch, Data
 
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from bioblobs.modules.decoders.mil_decoder import MILDecoder
 from bioblobs.modules.pipeline_ops import DecoderOp
+from bioblobs.modules.partitioners.diffpool import DiffPoolPartitioner
 
 
 def test_mil_decoder_standalone():
@@ -169,6 +171,55 @@ def test_variable_cluster_counts():
     print()
 
 
+def test_diffpool_to_mil_pipeline():
+    """Test end-to-end DiffPool partitioner integration with MIL decoder."""
+    print("=" * 70)
+    print("Test 5: DiffPool -> MIL Pipeline")
+    print("=" * 70)
+
+    def make_graph(num_nodes):
+        if num_nodes <= 1:
+            edge_index = torch.empty((2, 0), dtype=torch.long)
+        else:
+            edges = []
+            for i in range(num_nodes - 1):
+                edges.extend([[i, i + 1], [i + 1, i]])
+            edge_index = torch.tensor(edges, dtype=torch.long).t().contiguous()
+        return Data(
+            node_features=torch.randn(num_nodes, 32),
+            edge_index=edge_index,
+            mask=torch.ones(num_nodes, dtype=torch.bool),
+        )
+
+    batch_data = Batch.from_data_list([make_graph(6), make_graph(4), make_graph(5)])
+    batch_data.node_features.requires_grad_()
+
+    partitioner = DiffPoolPartitioner(
+        input_dim=32, max_clusters=4, hidden_dim=16, pooling="mean"
+    )
+    decoder = MILDecoder(input_dim=32, num_classes=3, dropout=0.1)
+
+    batch_data = partitioner(batch_data)
+    logits, extra = decoder(batch_data)
+
+    assert logits.shape == (3, 3), f"Expected logits shape (3, 3), got {logits.shape}"
+    assert "attention_weights" in extra, "Missing attention weights from MIL decoder"
+    assert batch_data.cluster_batch.max().item() == 2, "Invalid cluster batch mapping"
+
+    loss = (
+        torch.nn.functional.cross_entropy(logits, torch.tensor([0, 1, 2]))
+        + batch_data.diffpool_loss
+    )
+    loss.backward()
+
+    assert batch_data.node_features.grad is not None, "No gradient on node features"
+    has_grads = any(
+        p.grad is not None for p in partitioner.parameters() if p.requires_grad
+    )
+    assert has_grads, "DiffPool parameters did not receive gradients"
+    print("✓ DiffPool -> MIL forward/backward pass succeeded\n")
+
+
 if __name__ == "__main__":
     print("\n" + "="*70)
     print("MIL Integration Tests")
@@ -179,6 +230,7 @@ if __name__ == "__main__":
         test_decoder_op_mil_detection()
         test_mil_gradient_flow()
         test_variable_cluster_counts()
+        test_diffpool_to_mil_pipeline()
         
         print("="*70)
         print("✅ ALL TESTS PASSED!")

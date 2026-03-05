@@ -4,7 +4,7 @@
 defaults:
   - datasets: ec
   - encoders: gvp
-  - partitioners: louvain    # Enable Louvain partitioner
+  - partitioners: diffpool   # Enable DiffPool partitioner
   - codebooks: none          # MIL doesn't use codebooks
   - decoders: mil            # MIL decoder (attention-based pooling + classification)
   - training: baseline

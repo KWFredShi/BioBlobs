@@ -65,7 +65,8 @@ class GVP_encoder(ProteinEncoder):
         num_layers: int = 3,
         drop_rate: float = 0.1,
         pooling: str = 'sum',
-        seq_in: bool = False
+        seq_in: bool = False,
+        **kwargs,
     ):
         super().__init__()
         

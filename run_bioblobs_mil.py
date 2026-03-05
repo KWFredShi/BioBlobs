@@ -3,7 +3,7 @@ BioBlobs MIL Training Script
 
 Tests BioBlobsFramework with Multiple Instance Learning:
 - GVP encoder
-- Louvain partitioner (community detection → blobs)
+- DiffPool partitioner (learned soft clusters → blobs)
 - MIL decoder (attention-based pooling + classification)
 
 Training on EC dataset with PyTorch Lightning automation.

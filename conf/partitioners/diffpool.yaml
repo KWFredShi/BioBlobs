@@ -1,0 +1,11 @@
+_target_: bioblobs.modules.partitioners.diffpool.DiffPoolPartitioner
+name: diffpool
+enabled: true
+requires_precomputed_partitions: false
+pooling: mean
+max_clusters: 32
+hidden_dim: 128
+temperature: 1.0
+entropy_weight: 0.1
+link_weight: 1.0
+eps: 1.0e-8

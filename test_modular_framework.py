@@ -85,6 +85,8 @@ def test_framework(cfg: DictConfig):
     framework = BioBlobsFramework(cfg, num_classes)
     framework._print_pipeline_info()
     print(f"✓ Framework created successfully")
+    assert framework.partitioner is not None, "Expected partitioner to be enabled"
+    assert type(framework.partitioner).__name__ == "DiffPoolPartitioner"
     
     # Pipeline info is already printed by framework.__init__   
 

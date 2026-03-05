@@ -72,7 +72,7 @@ class BioBlobsFramework(nn.Module):
             Partitioner instance or None
         """
         if cfg.get('enabled', False):
-            return instantiate(cfg)
+            return instantiate(cfg, input_dim=self.encoder.get_output_dim())
         return None
     
     def _build_codebook(self, cfg):
