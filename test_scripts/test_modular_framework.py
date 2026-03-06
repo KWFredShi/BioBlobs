@@ -8,11 +8,17 @@ Tests:
 4. Simple path: encoder → pooling → decoder
 """
 
-import torch
+import os
+import sys
+from pathlib import Path
+
 import hydra
+import torch
 from omegaconf import DictConfig, OmegaConf
 from torch_geometric.data import Data, Batch
-import os
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
 
 def create_synthetic_batch(batch_size=4, num_nodes_per_protein=50):
     """
@@ -66,7 +72,7 @@ def create_synthetic_batch(batch_size=4, num_nodes_per_protein=50):
     return batch_data
 
 
-@hydra.main(version_base="1.1", config_path="conf", config_name="develop")
+@hydra.main(version_base="1.1", config_path="../conf", config_name="develop")
 def test_framework(cfg: DictConfig):
     print("=" * 70)
     print("Testing Modular BioBlobs Framework (Pipeline Architecture)")

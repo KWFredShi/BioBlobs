@@ -32,9 +32,12 @@ class DiffPoolPartitioner(BasePartitioner):
         entropy_weight: float = 0.1,
         link_weight: float = 1.0,
         eps: float = 1e-8,
+        emit_interpretability: bool = False,
         **kwargs,
     ):
-        super().__init__(pooling=pooling)
+        super().__init__(
+            pooling=pooling, emit_interpretability=emit_interpretability
+        )
 
         if pooling not in {"mean", "sum"}:
             raise ValueError(
@@ -58,6 +61,7 @@ class DiffPoolPartitioner(BasePartitioner):
 
     def forward(self, batch_data):
         self._validate_inputs(batch_data)
+        self._clear_interpretability_payload(batch_data)
 
         x = batch_data.node_features
         batch = batch_data.batch
@@ -71,11 +75,22 @@ class DiffPoolPartitioner(BasePartitioner):
         entropy_losses = []
         link_losses = []
         assignment_confidences = []
+        valid_node_local_indices_per_graph = []
+        assignment_matrices_per_graph = []
 
         for gid in range(batch_size):
-            node_idx = (batch == gid).nonzero(as_tuple=True)[0]
+            graph_node_idx = (batch == gid).nonzero(as_tuple=True)[0]
+            local_node_idx = torch.arange(
+                graph_node_idx.numel(),
+                device=batch.device,
+                dtype=torch.long,
+            )
             if mask is not None:
-                node_idx = node_idx[mask[node_idx].bool()]
+                graph_mask = mask[graph_node_idx].bool()
+                node_idx = graph_node_idx[graph_mask]
+                local_node_idx = local_node_idx[graph_mask]
+            else:
+                node_idx = graph_node_idx
 
             if node_idx.numel() == 0:
                 cluster_features_all.append(x.new_zeros((1, x.size(-1))))
@@ -83,6 +98,8 @@ class DiffPoolPartitioner(BasePartitioner):
                     torch.full((1,), gid, dtype=torch.long, device=batch.device)
                 )
                 num_clusters_per_graph.append(1)
+                valid_node_local_indices_per_graph.append(local_node_idx)
+                assignment_matrices_per_graph.append(x.new_zeros((0, 1)))
                 continue
 
             x_g = x[node_idx]
@@ -121,6 +138,8 @@ class DiffPoolPartitioner(BasePartitioner):
             )
             num_clusters_per_graph.append(num_clusters)
             assignment_confidences.append(s.max(dim=-1).values.mean())
+            valid_node_local_indices_per_graph.append(local_node_idx)
+            assignment_matrices_per_graph.append(s)
 
             entropy = -(s * (s + self.eps).log()).sum(dim=-1).mean()
             entropy_losses.append(entropy)
@@ -155,6 +174,13 @@ class DiffPoolPartitioner(BasePartitioner):
         )
         batch_data.diffpool_num_clusters_per_graph = torch.tensor(
             num_clusters_per_graph, device=batch.device, dtype=torch.long
+        )
+        self._set_interpretability_payload(
+            batch_data=batch_data,
+            assignment_type="soft",
+            num_clusters_per_graph=batch_data.diffpool_num_clusters_per_graph,
+            valid_node_local_indices_per_graph=valid_node_local_indices_per_graph,
+            assignment_matrices_per_graph=assignment_matrices_per_graph,
         )
 
         return batch_data

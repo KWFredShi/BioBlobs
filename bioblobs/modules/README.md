@@ -183,7 +183,7 @@ Each operation has signature: `(batch_data, extra) → (result, extra)`
 Run the framework validation test:
 
 ```bash
-python test_modular_framework.py
+python test_scripts/test_modular_framework.py
 ```
 
 This will:

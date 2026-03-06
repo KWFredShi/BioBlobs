@@ -17,6 +17,73 @@ import torch.nn.functional as F
 from typing import Tuple, Dict, Optional
 
 
+def rank_blob_importance(
+    attention_weights: torch.Tensor,
+    mask: torch.Tensor,
+    top_k: Optional[int] = None,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """
+    Rank valid blobs by MIL attention scores.
+
+    Args:
+        attention_weights: [B, K] attention scores from the MIL head
+        mask: [B, K] boolean mask (True for valid blobs)
+        top_k: Optional number of blobs to keep per protein. ``None`` keeps all.
+
+    Returns:
+        importance_values: [B, S] tensor of sorted attention scores
+        importance_indices: [B, S] tensor of sorted local blob indices
+
+    Notes:
+        - Invalid / padded blobs are excluded from ranking.
+        - Ties preserve lower original blob indices via stable sorting.
+        - Output is padded with ``-inf`` / ``-1`` where proteins have fewer than
+          ``S`` valid blobs.
+    """
+    if attention_weights.ndim != 2 or mask.ndim != 2:
+        raise ValueError("attention_weights and mask must both be 2D tensors")
+    if attention_weights.shape != mask.shape:
+        raise ValueError("attention_weights and mask must have identical shapes")
+    if top_k is not None and top_k <= 0:
+        raise ValueError("top_k must be positive when provided")
+
+    batch_size = attention_weights.shape[0]
+    valid_counts = mask.sum(dim=-1)
+    max_valid = int(valid_counts.max().item()) if batch_size > 0 else 0
+    if max_valid == 0:
+        return (
+            attention_weights.new_full((batch_size, 0), float("-inf")),
+            torch.empty((batch_size, 0), dtype=torch.long, device=mask.device),
+        )
+
+    selected_width = max_valid if top_k is None else min(top_k, max_valid)
+    importance_values = attention_weights.new_full(
+        (batch_size, selected_width), float("-inf")
+    )
+    importance_indices = torch.full(
+        (batch_size, selected_width),
+        -1,
+        dtype=torch.long,
+        device=mask.device,
+    )
+
+    for batch_idx in range(batch_size):
+        valid_idx = mask[batch_idx].nonzero(as_tuple=True)[0]
+        if valid_idx.numel() == 0:
+            continue
+
+        valid_scores = attention_weights[batch_idx, valid_idx]
+        ranking = torch.argsort(valid_scores, descending=True, stable=True)
+        ranked_idx = valid_idx[ranking]
+        ranked_scores = attention_weights[batch_idx, ranked_idx]
+
+        keep = ranked_idx.numel() if top_k is None else min(top_k, ranked_idx.numel())
+        importance_values[batch_idx, :keep] = ranked_scores[:keep]
+        importance_indices[batch_idx, :keep] = ranked_idx[:keep]
+
+    return importance_values, importance_indices
+
+
 class AttentionMILHead(nn.Module):
     """
     Attention-based Multiple Instance Learning head for blob classification.
@@ -128,6 +195,44 @@ class AttentionMILHead(nn.Module):
         """Apply mask to attention scores by setting invalid positions to -inf."""
         return scores.masked_fill(~mask, float("-inf"))
 
+    def get_blob_importance_ranking(
+        self,
+        attention_weights: torch.Tensor,
+        mask: torch.Tensor,
+        top_k: Optional[int] = None,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Convenience wrapper for ranking MIL blobs by attention."""
+        return rank_blob_importance(attention_weights, mask, top_k=top_k)
+
+    def get_instance_predictions(
+        self, blob_embeddings: torch.Tensor, mask: torch.Tensor
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """
+        Get per-blob class scores from the MIL instance scorer.
+
+        Args:
+            blob_embeddings: [B, K, D] blob embeddings
+            mask: [B, K] boolean mask
+
+        Returns:
+            instance_logits: [B, K, C] per-blob class logits
+            instance_probabilities: [B, K, C] per-blob class probabilities
+        """
+        B, K, D = blob_embeddings.shape
+        instance_features = self.instance_scorer(blob_embeddings)
+        instance_features = F.relu(instance_features)
+
+        flat_features = instance_features.reshape(B * K, D)
+        flat_logits = self.classifier(flat_features)
+        instance_logits = flat_logits.reshape(B, K, self.num_classes)
+        instance_probabilities = F.softmax(instance_logits, dim=-1)
+
+        valid_mask = mask.unsqueeze(-1).float()
+        instance_logits = instance_logits * valid_mask
+        instance_probabilities = instance_probabilities * valid_mask
+
+        return instance_logits, instance_probabilities
+
 
 class MILDecoder(nn.Module):
     """
@@ -200,12 +305,17 @@ class MILDecoder(nn.Module):
         
         # Forward through MIL head
         logits, attention_weights = self.mil_head(padded_features, mask)
+        instance_logits, instance_probabilities = (
+            self.mil_head.get_instance_predictions(padded_features, mask)
+        )
         
         # Package auxiliary outputs
         extra = {}
         if self.return_attention:
             extra['attention_weights'] = attention_weights
             extra['cluster_mask'] = mask
+            extra['instance_logits'] = instance_logits
+            extra['instance_probabilities'] = instance_probabilities
             # Also store cluster counts per protein for analysis
             batch_size = cluster_batch.max().item() + 1
             num_clusters = torch.tensor(

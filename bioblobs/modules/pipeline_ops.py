@@ -175,10 +175,16 @@ class PartitionerOp:
                 (batch_data.cluster_batch == i).sum().item() 
                 for i in range(batch_size)
             ]
-            extra['partitioner_info'] = {
+            partitioner_info = {
                 'cluster_batch': batch_data.cluster_batch,
                 'num_clusters_per_protein': num_clusters
             }
+            if (
+                hasattr(batch_data, 'partitioner_interpretability')
+                and batch_data.partitioner_interpretability is not None
+            ):
+                partitioner_info.update(batch_data.partitioner_interpretability)
+            extra['partitioner_info'] = partitioner_info
 
         if hasattr(batch_data, 'diffpool_loss'):
             extra['partitioner_loss'] = batch_data.diffpool_loss

@@ -10,11 +10,15 @@ Checks:
 """
 
 from pathlib import Path
+import sys
 
 import torch
 import torch.nn.functional as F
 from torch_geometric.data import Data, Batch
 from omegaconf import OmegaConf
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
 
 from bioblobs.datasets import get_dataset
 from bioblobs.datasets.proteinshake_dataset import ProteinClassificationDataset
@@ -205,8 +209,7 @@ def test_ec_dataset_test_mode():
     """
     Integration check: run get_dataset() in test_mode with GearNet featurization.
     """
-    repo_root = Path(__file__).resolve().parent
-    base_path = repo_root / "data" / "ec_proteinshake"
+    base_path = REPO_ROOT / "data" / "ec_proteinshake"
     required_paths = [
         base_path / "pdb",
         base_path / "random" / "train_split.csv",
@@ -223,7 +226,7 @@ def test_ec_dataset_test_mode():
                 "dataset_name": "ec",
                 "split": "random",
                 "split_similarity_threshold": 0.7,
-                "data_dir": str(repo_root / "data"),
+                "data_dir": str(REPO_ROOT / "data"),
                 "test_mode": True,
                 "edge_types": "eps_8",
                 "ec_level": 1,

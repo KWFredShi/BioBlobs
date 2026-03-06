@@ -13,9 +13,10 @@ from pathlib import Path
 from torch_geometric.data import Batch, Data
 
 # Add project root to path
-sys.path.insert(0, str(Path(__file__).parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from bioblobs.modules.decoders.mil_decoder import MILDecoder
+from bioblobs.modules.decoders.mil_decoder import rank_blob_importance
 from bioblobs.modules.pipeline_ops import DecoderOp
 from bioblobs.modules.partitioners.diffpool import DiffPoolPartitioner
 
@@ -48,6 +49,8 @@ def test_mil_decoder_standalone():
     assert logits.shape == (3, 3), f"Expected logits shape (3, 3), got {logits.shape}"
     assert 'attention_weights' in extra, "Missing attention_weights in extra"
     assert 'cluster_mask' in extra, "Missing cluster_mask in extra"
+    assert 'instance_logits' in extra, "Missing instance_logits in extra"
+    assert 'instance_probabilities' in extra, "Missing instance_probabilities in extra"
     
     attention = extra['attention_weights']
     mask = extra['cluster_mask']
@@ -65,6 +68,48 @@ def test_mil_decoder_standalone():
         assert abs(attn_sum - 1.0) < 1e-5, f"Attention not normalized for protein {i}"
     
     print("✓ All attention weights properly normalized!\n")
+
+
+def test_rank_blob_importance_helper():
+    """Test ranking helper on valid and masked blobs."""
+    print("=" * 70)
+    print("Test 1b: Blob Ranking Helper")
+    print("=" * 70)
+
+    attention = torch.tensor(
+        [
+            [0.2, 0.5, 0.3, 0.0],
+            [0.6, 0.4, 0.0, 0.0],
+        ]
+    )
+    mask = torch.tensor(
+        [
+            [True, True, True, False],
+            [True, True, False, False],
+        ]
+    )
+
+    values, indices = rank_blob_importance(attention, mask, top_k=None)
+    assert indices.tolist() == [[1, 2, 0], [0, 1, -1]]
+    assert torch.allclose(values[0], torch.tensor([0.5, 0.3, 0.2]))
+    assert torch.allclose(values[1, :2], torch.tensor([0.6, 0.4]))
+
+    top_values, top_indices = rank_blob_importance(attention, mask, top_k=2)
+    assert top_indices.tolist() == [[1, 2], [0, 1]]
+    assert torch.allclose(top_values[0], torch.tensor([0.5, 0.3]))
+
+    clamped_values, clamped_indices = rank_blob_importance(attention, mask, top_k=10)
+    assert clamped_indices.tolist() == [[1, 2, 0], [0, 1, -1]]
+    assert torch.allclose(clamped_values[0], torch.tensor([0.5, 0.3, 0.2]))
+
+    try:
+        rank_blob_importance(attention, mask, top_k=0)
+    except ValueError:
+        print("✓ Invalid top_k rejected")
+    else:
+        raise AssertionError("Expected rank_blob_importance to reject top_k=0")
+
+    print("✓ Blob ranking helper passed\n")
 
 
 def test_decoder_op_mil_detection():
@@ -167,6 +212,8 @@ def test_variable_cluster_counts():
     num_clusters = extra['num_clusters_per_protein']
     
     assert num_clusters.tolist() == [1, 5, 2, 10], "Cluster count mismatch"
+    assert extra['instance_logits'].shape == (4, 10, 2)
+    assert extra['instance_probabilities'].shape == (4, 10, 2)
     print("  ✓ Variable K case passed")
     print()
 
@@ -227,6 +274,7 @@ if __name__ == "__main__":
     
     try:
         test_mil_decoder_standalone()
+        test_rank_blob_importance_helper()
         test_decoder_op_mil_detection()
         test_mil_gradient_flow()
         test_variable_cluster_counts()

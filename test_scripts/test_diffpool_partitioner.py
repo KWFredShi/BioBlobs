@@ -3,10 +3,15 @@ Standalone tests for the DiffPool partitioner integration.
 """
 
 from unittest.mock import patch
+from pathlib import Path
+import sys
 
 import torch
 from omegaconf import OmegaConf
 from torch_geometric.data import Batch, Data
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
 
 from bioblobs.datasets.proteinshake_dataset import load_or_generate_partitions
 from bioblobs.modules.partitioners.diffpool import DiffPoolPartitioner
@@ -83,6 +88,46 @@ def test_diffpool_rejects_max_pooling():
     raise AssertionError("Expected DiffPoolPartitioner to reject max pooling")
 
 
+def test_diffpool_interpretability_payload():
+    batch = _make_batch()
+    partitioner = DiffPoolPartitioner(
+        input_dim=16,
+        max_clusters=4,
+        hidden_dim=8,
+        pooling="mean",
+        emit_interpretability=True,
+    )
+
+    batch = partitioner(batch)
+    payload = batch.partitioner_interpretability
+
+    assert payload["assignment_type"] == "soft"
+    assert payload["num_clusters_per_graph"].tolist() == [4, 2, 3]
+    assert payload["cluster_feature_offsets"].tolist() == [0, 4, 6, 9]
+
+    valid_node_indices = payload["valid_node_local_indices_per_graph"]
+    assignment_matrices = payload["assignment_matrices_per_graph"]
+
+    assert len(valid_node_indices) == 3
+    assert len(assignment_matrices) == 3
+
+    assert valid_node_indices[0].tolist() == [0, 1, 2, 3, 4]
+    assert valid_node_indices[1].tolist() == [0, 2]
+    assert valid_node_indices[2].tolist() == [0, 1, 2]
+
+    for graph_idx, (node_idx, assignment) in enumerate(
+        zip(valid_node_indices, assignment_matrices)
+    ):
+        expected_clusters = payload["num_clusters_per_graph"][graph_idx].item()
+        assert assignment.shape == (node_idx.numel(), expected_clusters)
+        if assignment.numel() > 0:
+            assert torch.allclose(
+                assignment.sum(dim=-1),
+                torch.ones(node_idx.numel(), device=assignment.device),
+                atol=1e-6,
+            )
+
+
 def test_learned_partitioner_skips_precomputed_partitions():
     cfg = OmegaConf.create(
         {
@@ -106,5 +151,6 @@ def test_learned_partitioner_skips_precomputed_partitions():
 if __name__ == "__main__":
     test_diffpool_partitioner_forward()
     test_diffpool_rejects_max_pooling()
+    test_diffpool_interpretability_payload()
     test_learned_partitioner_skips_precomputed_partitions()
     print("DiffPool partitioner tests passed.")

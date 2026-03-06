@@ -11,6 +11,7 @@ batch_size: null  # Batch size per worker (null = auto-determine based on datase
 # Louvain Algorithm Settings
 seed: 0  # Random seed for reproducible Louvain community detection
 use_mask: true  # Whether to use node mask when partitioning (if available)
+emit_interpretability: false
 
 # Caching Configuration
 cache:

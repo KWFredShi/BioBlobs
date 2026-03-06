@@ -9,15 +9,21 @@ This script validates the new preprocessing pipeline:
 5. DataLoader batching
 """
 
-import hydra
-from omegaconf import DictConfig
-from bioblobs.datasets import get_dataset, create_dataloader
-from pathlib import Path
-import pandas as pd
 import json
+from pathlib import Path
+import sys
+
+import hydra
+import pandas as pd
+from omegaconf import DictConfig
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
+
+from bioblobs.datasets import get_dataset, create_dataloader
 
 
-@hydra.main(config_path="conf", config_name="test_preprocessing", version_base="1.1")
+@hydra.main(config_path="../conf", config_name="test_preprocessing", version_base="1.1")
 def test_ec_preprocessing(cfg: DictConfig):
     """Test EC dataset preprocessing with Biopandas."""
     

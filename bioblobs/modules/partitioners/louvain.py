@@ -34,15 +34,24 @@ class LouvainPartitioner(BasePartitioner):
         >>> # batch_data.cluster_batch.shape = [num_clusters]
     """
     
-    def __init__(self, pooling: str = 'mean', **kwargs):
+    def __init__(
+        self,
+        pooling: str = 'mean',
+        emit_interpretability: bool = False,
+        **kwargs,
+    ):
         """
         Initialize Louvain partitioner.
         
         Args:
             pooling: Aggregation method ('mean', 'max', 'sum')
+            emit_interpretability: Emit standardized assignment provenance for
+                post-hoc interpretability consumers.
             **kwargs: Additional arguments (from config, ignored for compatibility)
         """
-        super().__init__(pooling=pooling)
+        super().__init__(
+            pooling=pooling, emit_interpretability=emit_interpretability
+        )
         
         if pooling not in {'mean', 'max', 'sum'}:
             logger.warning(f"Unknown pooling type '{pooling}', defaulting to 'mean'")
@@ -81,9 +90,11 @@ class LouvainPartitioner(BasePartitioner):
             batch_data: Updated with cluster_features and cluster_batch
         """
         self._validate_inputs(batch_data)
+        self._clear_interpretability_payload(batch_data)
         
         node_features = batch_data.node_features
         batch = batch_data.batch
+        batch_size = int(batch.max().item()) + 1
         
         # Handle missing partition attribute (fallback: each node is its own cluster)
         if not hasattr(batch_data, 'partition') or batch_data.partition is None:
@@ -94,6 +105,19 @@ class LouvainPartitioner(BasePartitioner):
             # Treat each node as its own cluster
             batch_data.cluster_features = node_features
             batch_data.cluster_batch = batch
+            if self.emit_interpretability:
+                num_clusters_per_graph = torch.bincount(batch, minlength=batch_size)
+                self._set_interpretability_payload(
+                    batch_data=batch_data,
+                    assignment_type="hard",
+                    num_clusters_per_graph=num_clusters_per_graph,
+                    valid_node_local_indices_per_graph=(
+                        self._fallback_valid_node_local_indices(batch, batch_size)
+                    ),
+                    assignment_matrices_per_graph=(
+                        self._fallback_assignment_matrices(batch, batch_size, node_features)
+                    ),
+                )
             return batch_data
         
         partition = batch_data.partition
@@ -108,6 +132,19 @@ class LouvainPartitioner(BasePartitioner):
             )
             batch_data.cluster_features = node_features
             batch_data.cluster_batch = batch
+            if self.emit_interpretability:
+                num_clusters_per_graph = torch.bincount(batch, minlength=batch_size)
+                self._set_interpretability_payload(
+                    batch_data=batch_data,
+                    assignment_type="hard",
+                    num_clusters_per_graph=num_clusters_per_graph,
+                    valid_node_local_indices_per_graph=(
+                        self._fallback_valid_node_local_indices(batch, batch_size)
+                    ),
+                    assignment_matrices_per_graph=(
+                        self._fallback_assignment_matrices(batch, batch_size, node_features)
+                    ),
+                )
             return batch_data
 
         # --- Stage 1: Create global cluster IDs ---
@@ -141,7 +178,6 @@ class LouvainPartitioner(BasePartitioner):
             )
 
         # Build cluster -> graph mapping directly from per-graph cluster counts.
-        batch_size = num_clusters_per_graph.shape[0]
         cluster_batch = torch.arange(
             batch_size, device=batch.device, dtype=torch.long
         ).repeat_interleave(num_clusters_per_graph)
@@ -149,6 +185,20 @@ class LouvainPartitioner(BasePartitioner):
         # Store results on batch_data
         batch_data.cluster_features = cluster_features
         batch_data.cluster_batch = cluster_batch
+        if self.emit_interpretability:
+            self._set_interpretability_payload(
+                batch_data=batch_data,
+                assignment_type="hard",
+                num_clusters_per_graph=num_clusters_per_graph,
+                valid_node_local_indices_per_graph=(
+                    self._valid_node_local_indices_per_graph(partition, batch, batch_size)
+                ),
+                assignment_matrices_per_graph=(
+                    self._assignment_matrices_per_graph(
+                        partition, batch, batch_size, num_clusters_per_graph, node_features
+                    )
+                ),
+            )
         
         return batch_data
     
@@ -182,3 +232,76 @@ class LouvainPartitioner(BasePartitioner):
                 num_clusters[graph_idx] = 1
         
         return num_clusters
+
+    def _valid_node_local_indices_per_graph(self, partition, batch, batch_size):
+        """Return per-graph local node indices for valid Louvain assignments."""
+        valid_node_local_indices = []
+        for graph_idx in range(batch_size):
+            graph_mask = batch == graph_idx
+            graph_positions = torch.arange(
+                int(graph_mask.sum().item()),
+                device=batch.device,
+                dtype=torch.long,
+            )
+            graph_partitions = partition[graph_mask]
+            valid_node_local_indices.append(graph_positions[graph_partitions >= 0])
+        return valid_node_local_indices
+
+    def _assignment_matrices_per_graph(
+        self, partition, batch, batch_size, num_clusters_per_graph, node_features
+    ):
+        """Build one-hot node-to-cluster assignments for each graph."""
+        assignment_matrices = []
+        dtype = node_features.dtype if node_features.is_floating_point() else torch.float32
+
+        for graph_idx in range(batch_size):
+            graph_mask = batch == graph_idx
+            graph_partitions = partition[graph_mask]
+            valid_partitions = graph_partitions[graph_partitions >= 0]
+            num_clusters = int(num_clusters_per_graph[graph_idx].item())
+
+            if valid_partitions.numel() == 0:
+                assignment_matrices.append(
+                    torch.zeros(
+                        (0, num_clusters),
+                        device=batch.device,
+                        dtype=dtype,
+                    )
+                )
+                continue
+
+            assignment = torch.zeros(
+                (valid_partitions.numel(), num_clusters),
+                device=batch.device,
+                dtype=dtype,
+            )
+            assignment[
+                torch.arange(valid_partitions.numel(), device=batch.device),
+                valid_partitions.long(),
+            ] = 1.0
+            assignment_matrices.append(assignment)
+
+        return assignment_matrices
+
+    def _fallback_valid_node_local_indices(self, batch, batch_size):
+        """Return all node positions when falling back to node-level clusters."""
+        return [
+            torch.arange(
+                int((batch == graph_idx).sum().item()),
+                device=batch.device,
+                dtype=torch.long,
+            )
+            for graph_idx in range(batch_size)
+        ]
+
+    def _fallback_assignment_matrices(self, batch, batch_size, node_features):
+        """Build identity assignments when every node is its own cluster."""
+        dtype = node_features.dtype if node_features.is_floating_point() else torch.float32
+        return [
+            torch.eye(
+                int((batch == graph_idx).sum().item()),
+                device=batch.device,
+                dtype=dtype,
+            )
+            for graph_idx in range(batch_size)
+        ]

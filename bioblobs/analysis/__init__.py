@@ -1,16 +1,34 @@
 """Analysis and interpretability utilities for BioBlobs."""
 
 from .interpretability import run_interpretability_analysis, dataset_inter_results
+from .blob_viewer import render_blob_html, render_blob_summary_html, render_blob_view
 from .clustering_analysis import (
     collect_dataset_clustering_stats,
     plot_clustering_histograms,
     example_dataset_analysis,
 )
 from .inter_cluster import GlobalClusterAttention, FeatureWiseGateFusion
+from .posthoc_blob_interpretability import (
+    build_protein_export,
+    export_dataset_interpretability,
+    export_single_protein_interpretability,
+    infer_num_classes_from_checkpoint,
+    load_composed_config,
+    load_posthoc_model,
+)
 
 __all__ = [
     'run_interpretability_analysis',
     'dataset_inter_results',
+    'render_blob_html',
+    'render_blob_summary_html',
+    'render_blob_view',
+    'build_protein_export',
+    'export_dataset_interpretability',
+    'export_single_protein_interpretability',
+    'infer_num_classes_from_checkpoint',
+    'load_composed_config',
+    'load_posthoc_model',
     'collect_dataset_clustering_stats',
     'plot_clustering_histograms',
     'example_dataset_analysis',
