@@ -5,7 +5,7 @@ Tests:
 1. Component instantiation via Hydra
 2. Framework initialization with pipeline
 3. Forward pass with batch_data objects
-4. Simple path: encoder → pooling → decoder
+4. Partitioner-enabled path: encoder → partitioner → MIL decoder
 """
 
 import os
@@ -93,6 +93,7 @@ def test_framework(cfg: DictConfig):
     print(f"✓ Framework created successfully")
     assert framework.partitioner is not None, "Expected partitioner to be enabled"
     assert type(framework.partitioner).__name__ == "DiffPoolPartitioner"
+    assert type(framework.decoder).__name__ == "MILDecoder"
     
     # Pipeline info is already printed by framework.__init__   
 
@@ -133,6 +134,7 @@ def test_framework(cfg: DictConfig):
     print(f"   - Logits shape: {logits.shape}")
     print(f"   - Expected shape: [{batch_size}, {num_classes}]")
     assert logits.shape == (batch_size, num_classes), "Logits shape mismatch!"
+    assert "attention_weights" in extra, "Expected MIL attention outputs"
     
     # Test predictions
     print("\n5. Testing predictions...")

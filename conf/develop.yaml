@@ -3,7 +3,7 @@ defaults:
   - encoders: gvp
   - partitioners: diffpool  # Learned soft partitioner
   - codebooks: none        # Disabled for simple validation
-  - decoders: mlp
+  - decoders: mil
   - training: baseline
   - tasks: multi-class
   - _self_

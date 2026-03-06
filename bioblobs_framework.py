@@ -8,11 +8,25 @@ for protein structure classification tasks using a pipeline architecture.
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 from hydra.utils import instantiate
 from typing import Tuple, List
 
 from bioblobs.modules.pipeline_ops import EncoderOp, PoolingOp, DecoderOp, PartitionerOp, CodebookOp
+
+MIL_DECODER_TARGET = "bioblobs.modules.decoders.mil_decoder.MILDecoder"
+MLP_DECODER_TARGET = "bioblobs.modules.decoders.mlp_decoder.MLPDecoder"
+DEFAULT_MIL_DECODER_CFG = {
+    "_target_": MIL_DECODER_TARGET,
+    "dropout": 0.1,
+    "return_attention": True,
+    "max_clusters": None,
+}
+DEFAULT_MLP_DECODER_CFG = {
+    "_target_": MLP_DECODER_TARGET,
+    "hidden_multipliers": [4, 2],
+    "drop_rate": 0.1,
+}
 
 
 class BioBlobsFramework(nn.Module):
@@ -49,6 +63,7 @@ class BioBlobsFramework(nn.Module):
         self.encoder = instantiate(cfg.encoders)
         self.partitioner = self._build_partitioner(cfg.partitioners)
         self.codebook = self._build_codebook(cfg.codebooks)
+        self.decoder_selection_note = None
         self.decoder = self._build_decoder(cfg.decoders, num_classes)
         
         # Store configuration
@@ -101,7 +116,39 @@ class BioBlobsFramework(nn.Module):
             Decoder instance
         """
         input_dim = self.encoder.get_output_dim()
-        return instantiate(cfg, input_dim=input_dim, num_classes=num_classes)
+        decoder_cfg = self._resolve_decoder_cfg(cfg)
+        return instantiate(decoder_cfg, input_dim=input_dim, num_classes=num_classes)
+
+    def _resolve_decoder_cfg(self, cfg):
+        """
+        Resolve decoder configuration based on the active pipeline.
+
+        Decoder family is determined by whether the partitioner is enabled:
+        partitioner on -> MIL, partitioner off -> MLP.
+        """
+        if self.partitioner is not None:
+            if self._decoder_cfg_is_mil(cfg):
+                return cfg
+            self.decoder_selection_note = (
+                "Partitioner enabled; overriding decoder selection to MILDecoder."
+            )
+            return OmegaConf.create(DEFAULT_MIL_DECODER_CFG)
+
+        if self._decoder_cfg_is_mlp(cfg):
+            return cfg
+
+        self.decoder_selection_note = (
+            "Partitioner disabled; overriding decoder selection to MLPDecoder."
+        )
+        return OmegaConf.create(DEFAULT_MLP_DECODER_CFG)
+
+    def _decoder_cfg_is_mil(self, cfg) -> bool:
+        """Check whether the decoder config targets the MIL decoder."""
+        return cfg.get("_target_", "") == MIL_DECODER_TARGET
+
+    def _decoder_cfg_is_mlp(self, cfg) -> bool:
+        """Check whether the decoder config targets the baseline MLP decoder."""
+        return cfg.get("_target_", "") == MLP_DECODER_TARGET
     
     def _build_pipeline(self) -> List:
         """
@@ -140,6 +187,11 @@ class BioBlobsFramework(nn.Module):
                 pipeline.append(PoolingOp(self.pooling))
         else:
             # No partitioner: simple pooling → decoder
+            if self._is_mil_decoder():
+                raise ValueError(
+                    "MIL decoder requires an enabled partitioner. "
+                    "Set partitioners.enabled=true or use the MLP decoder."
+                )
             pipeline.append(PoolingOp(self.pooling))
         
         # 3. Decoder (always present)
@@ -178,6 +230,8 @@ class BioBlobsFramework(nn.Module):
         else:
             print(f"  - Using pooling: {self.pooling}")
             print(f"Decoder: {type(self.decoder).__name__}")
+        if self.decoder_selection_note is not None:
+            print(f"  - {self.decoder_selection_note}")
         
         print(f"  - Num classes: {self.num_classes}")
         

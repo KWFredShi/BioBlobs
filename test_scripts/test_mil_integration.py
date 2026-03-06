@@ -10,13 +10,16 @@ Tests that MIL decoder properly integrates with:
 import torch
 import sys
 from pathlib import Path
+from omegaconf import OmegaConf
 from torch_geometric.data import Batch, Data
 
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from bioblobs_framework import BioBlobsFramework
 from bioblobs.modules.decoders.mil_decoder import MILDecoder
 from bioblobs.modules.decoders.mil_decoder import rank_blob_importance
+from bioblobs.modules.decoders.mlp_decoder import MLPDecoder
 from bioblobs.modules.pipeline_ops import DecoderOp
 from bioblobs.modules.partitioners.diffpool import DiffPoolPartitioner
 
@@ -132,6 +135,112 @@ def test_decoder_op_mil_detection():
     
     assert decoder_op_mlp.is_mil == False, "DecoderOp incorrectly detected MLP as MIL"
     print("✓ DecoderOp correctly identified non-MIL decoder\n")
+
+
+def test_framework_uses_mlp_without_partitioner():
+    """Partitioner-disabled configs should always resolve to MLP."""
+    print("=" * 70)
+    print("Test 2b: Framework Decoder Fallback")
+    print("=" * 70)
+
+    cfg = OmegaConf.create(
+        {
+            "encoders": {
+                "_target_": (
+                    "bioblobs.modules.encoders.precomputed_encoder."
+                    "PrecomputedNodeFeatureEncoder"
+                ),
+                "model_name": "facebook/esm2_t6_8M_UR50D",
+                "output_dim": 16,
+            },
+            "partitioners": {"enabled": False},
+            "codebooks": {"enabled": False},
+            "decoders": {
+                "_target_": "bioblobs.modules.decoders.mil_decoder.MILDecoder",
+                "dropout": 0.1,
+                "return_attention": True,
+                "max_clusters": None,
+            },
+            "pooling": "mean",
+        }
+    )
+
+    framework = BioBlobsFramework(cfg, num_classes=3)
+    assert isinstance(framework.decoder, MLPDecoder), (
+        "Expected framework to use MLPDecoder when partitioner is disabled"
+    )
+
+    batch = Batch.from_data_list(
+        [
+            Data(node_features=torch.randn(4, 16)),
+            Data(node_features=torch.randn(6, 16)),
+        ]
+    )
+    logits, extra = framework(batch)
+
+    assert logits.shape == (2, 3), f"Expected logits shape (2, 3), got {logits.shape}"
+    assert "attention_weights" not in extra, "MIL-specific outputs should not be present"
+    print("✓ Framework selected MLPDecoder and completed the baseline path\n")
+
+
+def test_framework_uses_mil_with_partitioner():
+    """Partitioner-enabled configs should always resolve to MIL."""
+    print("=" * 70)
+    print("Test 2c: Framework Decoder Promotion")
+    print("=" * 70)
+
+    cfg = OmegaConf.create(
+        {
+            "encoders": {
+                "_target_": (
+                    "bioblobs.modules.encoders.precomputed_encoder."
+                    "PrecomputedNodeFeatureEncoder"
+                ),
+                "model_name": "facebook/esm2_t6_8M_UR50D",
+                "output_dim": 16,
+            },
+            "partitioners": {
+                "_target_": "bioblobs.modules.partitioners.diffpool.DiffPoolPartitioner",
+                "enabled": True,
+                "max_clusters": 4,
+                "hidden_dim": 8,
+                "pooling": "mean",
+            },
+            "codebooks": {"enabled": False},
+            "decoders": {
+                "_target_": "bioblobs.modules.decoders.mlp_decoder.MLPDecoder",
+                "hidden_multipliers": [2],
+                "drop_rate": 0.0,
+            },
+            "pooling": "mean",
+        }
+    )
+
+    framework = BioBlobsFramework(cfg, num_classes=3)
+    assert isinstance(framework.decoder, MILDecoder), (
+        "Expected framework to use MILDecoder when partitioner is enabled"
+    )
+
+    def make_graph(num_nodes):
+        if num_nodes <= 1:
+            edge_index = torch.empty((2, 0), dtype=torch.long)
+        else:
+            edges = []
+            for i in range(num_nodes - 1):
+                edges.extend([[i, i + 1], [i + 1, i]])
+            edge_index = torch.tensor(edges, dtype=torch.long).t().contiguous()
+        return Data(
+            node_features=torch.randn(num_nodes, 16),
+            edge_index=edge_index,
+            mask=torch.ones(num_nodes, dtype=torch.bool),
+        )
+
+    batch = Batch.from_data_list([make_graph(5), make_graph(7)])
+    logits, extra = framework(batch)
+
+    assert logits.shape == (2, 3), f"Expected logits shape (2, 3), got {logits.shape}"
+    assert "attention_weights" in extra, "MIL outputs should be present"
+    print("✓ Framework selected MILDecoder and completed the partitioner path\n")
 
 
 def test_mil_gradient_flow():
@@ -276,6 +385,8 @@ if __name__ == "__main__":
         test_mil_decoder_standalone()
         test_rank_blob_importance_helper()
         test_decoder_op_mil_detection()
+        test_framework_uses_mlp_without_partitioner()
+        test_framework_uses_mil_with_partitioner()
         test_mil_gradient_flow()
         test_variable_cluster_counts()
         test_diffpool_to_mil_pipeline()

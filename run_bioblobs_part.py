@@ -4,7 +4,7 @@ BioBlobs Partitioner Test Script
 Tests BioBlobsFramework forward pass with Louvain partitioner:
 - GVP encoder
 - Louvain partitioner (pre-computed community detection)
-- MLP decoder
+- MIL decoder
 
 No training - just validates the forward pass and partition handling.
 """
