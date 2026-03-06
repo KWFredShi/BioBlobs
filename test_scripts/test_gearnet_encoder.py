@@ -76,9 +76,12 @@ def _synthetic_graph(num_nodes: int):
 def test_gearnet_featurization():
     cfg = OmegaConf.create({
         "datasets": {
-            "encoder": "gearnet",
             "edge_types": "knn_2",
             "device": "cpu",
+        },
+        "encoders": {
+            "name": "gearnet",
+            "_target_": "bioblobs.modules.encoders.gearnet_encoder.GearNetEncoder",
         },
     })
     featurizer = build_featurizer(cfg)
@@ -230,7 +233,6 @@ def test_ec_dataset_test_mode():
                 "test_mode": True,
                 "edge_types": "eps_8",
                 "ec_level": 1,
-                "encoder": "gearnet",
                 "preprocessing": {
                     "use_biopandas": True,
                     "min_backbone_completion": 0.95,
@@ -239,6 +241,10 @@ def test_ec_dataset_test_mode():
                 "num_rbf": 16,
                 "num_positional_embeddings": 16,
                 "device": "cpu",
+            },
+            "encoders": {
+                "name": "gearnet",
+                "_target_": "bioblobs.modules.encoders.gearnet_encoder.GearNetEncoder",
             },
             "partitioners": {"enabled": False},
         }

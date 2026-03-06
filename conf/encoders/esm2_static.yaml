@@ -1,3 +1,4 @@
+name: esm2_static
 _target_: bioblobs.modules.encoders.precomputed_encoder.PrecomputedNodeFeatureEncoder
 
 # HuggingFace checkpoint to use for offline residue embeddings.

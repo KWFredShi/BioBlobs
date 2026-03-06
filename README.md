@@ -93,8 +93,8 @@ To add encoder backbones (for example, `GearNet`) and validate them quickly with
 - [TODO/Add_New_Encoders.md](TODO/Add_New_Encoders.md)
 
 This guide covers:
-- Required files to implement (`conf/encoders`, encoder module, dataset featurization in `proteinshake_dataset.py`)
-- How to wire encoder config + dataset encoder selection together
+- Required files to implement (`conf/encoders`, encoder module, dataset featurization in `bioblobs/datasets/featurizers.py`)
+- How to wire encoder config so dataset featurization follows automatically from `cfg.encoders`
 - Smoke-test and baseline validation commands
 
 ### Add New Partitioners

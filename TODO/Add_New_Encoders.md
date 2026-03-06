@@ -15,20 +15,21 @@ Mandatory for a new encoder:
 2. Hydra config
 - `conf/encoders/<encoder>.yaml` (new)
 - You will select it at runtime with `encoders=<encoder>`
+- Add `name: <encoder>` to the config; this is the canonical encoder-family selector used by the dataset featurizer
 
 3. Dataset featurization (critical)
-- `bioblobs/datasets/proteinshake_dataset.py`
-- Add encoder switch in `ProteinClassificationDataset.__getitem__`
-- Implement `_featurize_as_graph_<encoder>()`
+- `bioblobs/datasets/featurizers.py`
+- Add a new `BaseFeaturizer` subclass
+- Register it in `FEATURIZER_REGISTRY`
 - Scope of this guide: EC/proteinshake path only (ignore GO for now)
 
 4. Dependencies (if required)
 - `requirements.txt` (only if your encoder needs new libs)
 
-Important: in this repo, model selection and featurization selection are separate.
+Important: in this repo, encoder identity lives entirely in `cfg.encoders`.
 - Model config uses `encoders=<encoder>` (Hydra object in `cfg.encoders`)
-- Dataset featurization uses `datasets.encoder=<encoder>` (string in `cfg.datasets.encoder`)
-- For a new encoder run, set both.
+- Dataset featurization resolves from `cfg.encoders.name`
+- There is no separate dataset-level encoder switch
 
 ## 2) Encoder Interface Contract
 
@@ -74,24 +75,19 @@ class GearNetEncoder(ProteinEncoder):
 
 ## 3) Add Featurization For The New Encoder
 
-In `bioblobs/datasets/proteinshake_dataset.py`:
+In `bioblobs/datasets/featurizers.py`:
 
-1. Update `__getitem__`:
+1. Add a new `BaseFeaturizer` subclass for your encoder family.
 
-```python
-if self.encoder == "gvp":
-    return self._featurize_as_graph_gvp(self.data_list[i])
-elif self.encoder == "gearnet":
-    return self._featurize_as_graph_gearnet(self.data_list[i])
-```
+2. Register it in `FEATURIZER_REGISTRY` under the same string used by `encoders.name`.
 
-2. Implement `_featurize_as_graph_gearnet(self, protein)` to return `torch_geometric.data.Data(...)` containing exactly the fields returned by `get_required_features()`.
+3. Return `torch_geometric.data.Data(...)` containing exactly the fields returned by `get_required_features()`.
 
-3. Keep label and metadata fields:
+4. Keep label and metadata fields:
 - Must include `y` for training
 - Keep `name`, and optional `partition` if present
 
-4. Keep numeric stability:
+5. Keep numeric stability:
 - Use `torch.nan_to_num(...)` where needed (same style as GVP path)
 
 ## 4) Add Encoder Config
@@ -99,6 +95,7 @@ elif self.encoder == "gearnet":
 Create `conf/encoders/gearnet.yaml`:
 
 ```yaml
+name: gearnet
 _target_: bioblobs.modules.encoders.gearnet_encoder.GearNetEncoder
 input_dim: 128
 hidden_dim: 256
@@ -115,7 +112,6 @@ Use the baseline script and disable partitioner/codebook through `baseline_examp
 ```bash
 python run_bioblobs_lightning.py --config-name baseline_example \
   encoders=gearnet \
-  datasets.encoder=gearnet \
   datasets.test_mode=true \
   training.epochs=1 \
   training.batch_size=8 \
@@ -136,7 +132,6 @@ After smoke test, run a comparable baseline:
 ```bash
 python run_bioblobs_lightning.py --config-name baseline_example \
   encoders=gearnet \
-  datasets.encoder=gearnet \
   datasets.test_mode=false \
   datasets.edge_types=knn_30 \
   training.epochs=10 \
@@ -150,7 +145,7 @@ Compare this run with GVP baseline under the same training/data settings.
 ## 7) Common Failure Points
 
 1. `ValueError: Unknown encoder ...`
-- You forgot to add the new branch in `ProteinClassificationDataset.__getitem__`
+- You forgot to register the new featurizer or set `encoders.name` correctly
 
 2. `NotImplementedError("GearNet encoder is not yet implemented")`
 - Replace placeholder branch with real featurization
@@ -170,7 +165,7 @@ Implement in this order:
 
 1. `gearnet_encoder.py` with a tiny forward path + correct interface  
 2. `conf/encoders/gearnet.yaml` + `__init__.py` export  
-3. `_featurize_as_graph_gearnet()` in dataset and `__getitem__` switch  
+3. `GearNetFeaturizer` in `bioblobs/datasets/featurizers.py` + registry entry  
 4. Run 1-epoch smoke test (`datasets.test_mode=true`)  
 5. Run baseline comparison and record `val_acc` / `test_acc`
 

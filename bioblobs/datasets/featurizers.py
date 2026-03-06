@@ -15,6 +15,7 @@ import torch_cluster
 import torch_geometric.data
 
 from ..features import _normalize, _rbf
+from ..modules.encoders.config import resolve_encoder_name
 
 # ---------------------------------------------------------------------------
 # Module-level constants
@@ -517,17 +518,17 @@ def build_featurizer(cfg) -> BaseFeaturizer:
     """Build the appropriate featurizer from a full config object.
 
     Args:
-        cfg: Config with ``cfg.datasets.encoder`` and optionally ``cfg.encoders``.
+        cfg: Config with ``cfg.datasets`` and ``cfg.encoders.name``.
 
     Returns:
         A ``BaseFeaturizer`` instance ready to call ``.featurize(protein)``.
     """
     ds_cfg = cfg.datasets
-    encoder_name = ds_cfg.get("encoder", None) if hasattr(ds_cfg, "get") else getattr(ds_cfg, "encoder", None)
+    enc_cfg = cfg.get("encoders", {}) if hasattr(cfg, "get") else getattr(cfg, "encoders", {})
+    encoder_name = resolve_encoder_name(enc_cfg)
     if encoder_name not in FEATURIZER_REGISTRY:
         raise ValueError(
             f"Unknown encoder '{encoder_name}'. Supported: {list(FEATURIZER_REGISTRY)}"
         )
     cls = FEATURIZER_REGISTRY[encoder_name]
-    enc_cfg = cfg.get("encoders", {}) if hasattr(cfg, "get") else getattr(cfg, "encoders", {})
     return cls.from_config(ds_cfg, enc_cfg)

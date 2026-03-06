@@ -104,18 +104,16 @@ data_dir: /abs/path/to/data
 test_mode: false
 edge_types: eps_8
 ec_level: 1                       # select token_maps["1"]
-encoder: gvp
 preprocessing:
   min_backbone_completion: 0.95
   num_workers: 8
-num_rbf: 16
-num_positional_embeddings: 16
 device: cpu
 ```
 
 Notes:
 - `dataset_name` should remain `ec` unless you also modify `get_dataset`.
 - `split` must match an existing subfolder (`random` or `structure`).
+- Encoder selection now lives under `cfg.encoders`, not the dataset config.
 
 ## 4) Training Commands
 

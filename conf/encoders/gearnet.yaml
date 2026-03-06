@@ -1,3 +1,4 @@
+name: gearnet
 _target_: bioblobs.modules.encoders.gearnet_encoder.GearNetEncoder
 node_in_dim: 21
 edge_in_dim: 59

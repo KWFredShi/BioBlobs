@@ -5,6 +5,8 @@ from torch_geometric.loader import DataLoader
 from loguru import logger
 import time
 
+from ..modules.encoders.config import resolve_encoder_name
+
 
 def create_dataloader(dataset, batch_size=128, num_workers=0, shuffle=True):
     logger.info(
@@ -292,7 +294,7 @@ def load_from_pdb_csv_structure(cfg):
     data_dir = cfg.datasets.data_dir
     dataset_name = cfg.datasets.dataset_name
     split = cfg.datasets.split
-    ec_level = cfg.datasets.get("ec_level", 1)  # Default to level 1
+    ec_level = 1
     edge_types = cfg.datasets.edge_types
     test_mode = cfg.datasets.get("test_mode", False)
     split_similarity_threshold = cfg.datasets.get("split_similarity_threshold", 0.7)
@@ -311,7 +313,7 @@ def load_from_pdb_csv_structure(cfg):
         num_workers = getattr(preprocessing, "num_workers", 4) if preprocessing else 4
 
     logger.info(
-        f"Loading {dataset_name} dataset from PDB+CSV structure (split={split}, EC_level={ec_level}, workers={num_workers}, min_completion={min_completion})"
+        f"Loading {dataset_name} dataset from PDB+CSV structure (split={split}, workers={num_workers}, min_completion={min_completion})"
     )
 
     base_path = Path(data_dir) / "ec_proteinshake"
@@ -487,7 +489,8 @@ def load_from_pdb_csv_structure(cfg):
         else:
             logger.info("Partitioner disabled, skipping partition generation")
 
-    if cfg.datasets.get("encoder", None) == "esm2_static":
+    encoder_name = resolve_encoder_name(cfg.encoders)
+    if encoder_name == "esm2_static":
         from .esm2_cache import prepare_esm2_embedding_cache
 
         logger.info("\nPreparing static ESM2 residue embedding cache...")

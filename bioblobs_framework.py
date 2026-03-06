@@ -12,6 +12,7 @@ from omegaconf import DictConfig, OmegaConf
 from hydra.utils import instantiate
 from typing import Tuple, List
 
+from bioblobs.modules.encoders.config import resolve_encoder_name, sanitize_encoder_cfg
 from bioblobs.modules.pipeline_ops import EncoderOp, PoolingOp, DecoderOp, PartitionerOp, CodebookOp
 
 MIL_DECODER_TARGET = "bioblobs.modules.decoders.mil_decoder.MILDecoder"
@@ -60,7 +61,8 @@ class BioBlobsFramework(nn.Module):
         super().__init__()
         
         # Build components using Hydra instantiate
-        self.encoder = instantiate(cfg.encoders)
+        self.encoder_name = resolve_encoder_name(cfg.encoders)
+        self.encoder = instantiate(sanitize_encoder_cfg(cfg.encoders))
         self.partitioner = self._build_partitioner(cfg.partitioners)
         self.codebook = self._build_codebook(cfg.codebooks)
         self.decoder_selection_note = None

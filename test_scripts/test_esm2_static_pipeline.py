@@ -166,10 +166,11 @@ def test_prepare_cache_reuses_existing_embeddings():
             {
                 "datasets": {
                     "data_dir": tmpdir,
-                    "encoder": "esm2_static",
                 },
                 "encoders": {
+                    "name": "esm2_static",
                     "model_name": "facebook/esm2_t6_8M_UR50D",
+                    "_target_": "bioblobs.modules.encoders.precomputed_encoder.PrecomputedNodeFeatureEncoder",
                     "repr_layer": -1,
                     "output_dim": None,
                     "window_size": 16,
@@ -225,6 +226,7 @@ def test_framework_integration_with_precomputed_encoder_and_diffpool():
     cfg = OmegaConf.create(
         {
             "encoders": {
+                "name": "esm2_static",
                 "_target_": "bioblobs.modules.encoders.precomputed_encoder.PrecomputedNodeFeatureEncoder",
                 "model_name": "facebook/esm2_t30_150M_UR50D",
                 "output_dim": None,

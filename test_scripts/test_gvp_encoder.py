@@ -74,11 +74,12 @@ def _synthetic_gvp_graph(num_nodes: int, num_rbf: int = 16, num_pos: int = 16):
 def test_gvp_featurization():
     cfg = OmegaConf.create({
         "datasets": {
-            "encoder": "gvp",
             "edge_types": "knn_2",
             "device": "cpu",
         },
         "encoders": {
+            "name": "gvp",
+            "_target_": "bioblobs.modules.encoders.gvp_encoder.GVP_encoder",
             "num_rbf": 16,
             "num_positional_embeddings": 16,
             "edge_in_dim": [32, 1],
@@ -204,7 +205,6 @@ def test_ec_dataset_test_mode():
                 "test_mode": True,
                 "edge_types": "eps_8",
                 "ec_level": 1,
-                "encoder": "gvp",
                 "preprocessing": {
                     "use_biopandas": True,
                     "min_backbone_completion": 0.95,
@@ -213,6 +213,8 @@ def test_ec_dataset_test_mode():
                 "device": "cpu",
             },
             "encoders": {
+                "name": "gvp",
+                "_target_": "bioblobs.modules.encoders.gvp_encoder.GVP_encoder",
                 "num_rbf": 16,
                 "num_positional_embeddings": 16,
                 "edge_in_dim": [32, 1],

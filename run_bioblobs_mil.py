@@ -91,7 +91,7 @@ def main(cfg: DictConfig):
         wandb_job_name = cfg.get("wandb", {}).get("job_name", "mil_experiment")
         
         # Create descriptive run name
-        run_name = f"{wandb_job_name}_{cfg.datasets.dataset_name}_level{cfg.datasets.ec_level}_MIL"
+        run_name = f"{wandb_job_name}_{cfg.datasets.dataset_name}_MIL"
         
         wandb_logger = WandbLogger(
             project=wandb_project,

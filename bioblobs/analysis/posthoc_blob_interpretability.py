@@ -115,7 +115,7 @@ def load_label_decoder(cfg) -> Dict[int, str]:
     with open(token_map_path, "r") as handle:
         token_maps = json.load(handle)
 
-    ec_level = str(cfg.datasets.get("ec_level", 1))
+    ec_level = "1"
     level_map = token_maps.get(ec_level, {})
     return {int(value): str(key) for key, value in level_map.items()}
 
