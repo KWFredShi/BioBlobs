@@ -387,6 +387,121 @@ class GearNetFeaturizer(BaseFeaturizer):
 
 
 # ---------------------------------------------------------------------------
+# Static ESM2 graph featurizer
+# ---------------------------------------------------------------------------
+
+class ESM2StaticGraphFeaturizer(BaseFeaturizer):
+    """Featurizer for cached ESM2 node features on the structural graph."""
+
+    def __init__(self, edge_method, edge_value, device):
+        self.edge_method = edge_method
+        self.edge_value = edge_value
+        self.device = device
+
+    @classmethod
+    def from_config(cls, ds_cfg, enc_cfg=None) -> "ESM2StaticGraphFeaturizer":
+        edge_types = (
+            ds_cfg.get("edge_types", "knn_30")
+            if hasattr(ds_cfg, "get")
+            else getattr(ds_cfg, "edge_types", "knn_30")
+        )
+        edge_method, edge_value = _parse_edge_types(edge_types)
+        device = (
+            ds_cfg.get("device", "cpu")
+            if hasattr(ds_cfg, "get")
+            else getattr(ds_cfg, "device", "cpu")
+        )
+        return cls(edge_method, edge_value, device)
+
+    def _build_edge_index(
+        self,
+        x_ca: torch.Tensor,
+        mask: torch.Tensor,
+    ) -> torch.Tensor:
+        valid_idx = mask.nonzero(as_tuple=True)[0]
+        if valid_idx.numel() <= 1:
+            return torch.empty((2, 0), dtype=torch.long, device=self.device)
+
+        valid_x_ca = x_ca[valid_idx]
+        if self.edge_method == "knn":
+            k = min(self.edge_value, valid_idx.numel() - 1)
+            if k <= 0:
+                return torch.empty((2, 0), dtype=torch.long, device=self.device)
+            edge_index_local = torch_cluster.knn_graph(valid_x_ca, k=k)
+        elif self.edge_method == "eps":
+            edge_index_local = torch_cluster.radius_graph(valid_x_ca, r=self.edge_value)
+        else:
+            raise ValueError(f"Unknown edge method: {self.edge_method}")
+
+        return valid_idx[edge_index_local]
+
+    def featurize(self, protein: dict) -> torch_geometric.data.Data:
+        name = protein["name"]
+        cache_path = protein.get("esm2_cache_path")
+        if cache_path is None:
+            raise KeyError(
+                f"Protein {name!r} is missing 'esm2_cache_path'. "
+                "Run static ESM2 cache preparation before featurization."
+            )
+
+        with torch.no_grad():
+            coords = torch.as_tensor(
+                protein["coords"], device=self.device, dtype=torch.float32
+            )
+            seq = torch.as_tensor(
+                [LETTER_TO_NUM.get(a, 20) for a in protein["seq"]],
+                device=self.device,
+                dtype=torch.long,
+            )
+
+            assert len(seq) == coords.shape[0], (
+                f"Sequence length {len(seq)} doesn't match coords {coords.shape[0]} for {name}. "
+                f"This should be handled by extract_backbone_coords()."
+            )
+
+            node_features = torch.load(cache_path, map_location="cpu", weights_only=False)
+            if not torch.is_tensor(node_features):
+                raise TypeError(
+                    f"Static ESM2 cache for {name!r} must be a tensor, got {type(node_features)}"
+                )
+            if node_features.ndim != 2:
+                raise ValueError(
+                    f"Static ESM2 cache for {name!r} must be 2D, got shape {tuple(node_features.shape)}"
+                )
+            if node_features.size(0) != len(seq):
+                raise ValueError(
+                    f"Static ESM2 cache length mismatch for {name!r}: "
+                    f"expected {len(seq)}, got {node_features.size(0)}"
+                )
+            node_features = node_features.to(device=self.device, dtype=torch.float32)
+
+            mask = torch.isfinite(coords.sum(dim=(1, 2)))
+            coords[~mask] = np.inf
+            x_ca = coords[:, 1]
+            edge_index = self._build_edge_index(x_ca, mask)
+
+            label = protein.get("label", 0)
+            y = torch.tensor(label, dtype=torch.long, device=self.device)
+
+        data = torch_geometric.data.Data(
+            x=x_ca,
+            seq=seq,
+            name=name,
+            resnum=protein["resnum"],
+            edge_index=edge_index,
+            mask=mask,
+            node_features=node_features,
+            num_nodes=len(seq),
+            y=y,
+        )
+
+        if "partition" in protein and protein["partition"] is not None:
+            data.partition = protein["partition"]
+
+        return data
+
+
+# ---------------------------------------------------------------------------
 # Registry and factory
 # ---------------------------------------------------------------------------
 
@@ -394,6 +509,7 @@ FEATURIZER_REGISTRY = {
     "gvp": GVPFeaturizer,
     "gearnet": GearNetFeaturizer,
     "gearnet_edge": GearNetFeaturizer,  # same featurization as gearnet
+    "esm2_static": ESM2StaticGraphFeaturizer,
 }
 
 

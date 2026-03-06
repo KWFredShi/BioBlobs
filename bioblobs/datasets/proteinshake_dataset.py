@@ -486,6 +486,13 @@ def load_from_pdb_csv_structure(cfg):
             )
         else:
             logger.info("Partitioner disabled, skipping partition generation")
+
+    if cfg.datasets.get("encoder", None) == "esm2_static":
+        from .esm2_cache import prepare_esm2_embedding_cache
+
+        logger.info("\nPreparing static ESM2 residue embedding cache...")
+        for split_name in ["train", "val", "test"]:
+            prepare_esm2_embedding_cache(structures[split_name], cfg, split_name)
     
     from .featurizers import build_featurizer
     featurizer = build_featurizer(cfg)
