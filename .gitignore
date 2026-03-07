@@ -19,3 +19,4 @@ __pycache__
 /.venv
 /docs
 /.claude
+/sbatch_files/logs

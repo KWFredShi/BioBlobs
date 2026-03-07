@@ -13,6 +13,10 @@ wandb:
   project_name: BioBlobs
   job_name: lightning_baseline
   use_wandb: false
+  entity: null
+  group: null
+  job_type: baseline_train
+  tags: []
 
 # Hydra configuration
 hydra:

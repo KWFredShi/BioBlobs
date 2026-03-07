@@ -1,60 +1,36 @@
-# W&B Sweep Configuration for BioBlobs
-# This file defines the hyperparameter search space for W&B Sweep
-
-# Program to run (sweep script, not the regular training script)
 program: run_bioblobs_sweep.py
-
-# W&B project name (must match config)
 project: BioBlobs
-
-# Search method: random, grid, or bayes
 method: bayes
 
-# Metric to optimize
 metric:
-  name: val_acc
+  name: best_val_acc
   goal: maximize
 
-# Early termination to save compute
 early_terminate:
   type: hyperband
   min_iter: 5
   eta: 2
 
-# Maximum number of runs (optional, remove to run indefinitely)
-run_cap: 5
+run_cap: 12
 
-# Hyperparameter search space
 parameters:
-  # Training hyperparameters
-  lr:
+  training.epochs:
+    value: 40
+  training.use_cosine_schedule:
+    value: true
+  training.lr:
     distribution: log_uniform_values
-    min: 1e-5
-    max: 1e-2
-  
-  batch_size:
-    values: [32, 64, 128, 256]
-  
-  epochs:
-    value: 30  # Fixed for sweep runs
-  
-  warmup_epochs:
-    values: [0, 2, 5]
-  
-  use_cosine_schedule:
-    values: [true]
-  
-  # Encoder hyperparameters
-  num_layers:
+    min: 1e-4
+    max: 3e-3
+  training.batch_size:
+    values: [64, 128]
+  training.weight_decay:
+    values: [0.0, 1e-5, 1e-4]
+  training.warmup_epochs:
+    values: [0, 5]
+  encoders.drop_rate:
+    values: [0.0, 0.1, 0.2]
+  decoders.drop_rate:
+    values: [0.0, 0.1, 0.2]
+  encoders.num_layers:
     values: [2, 3, 4]
-  
-  encoder_drop_rate:
-    distribution: uniform
-    min: 0.0
-    max: 0.3
-  
-  # Decoder hyperparameters
-  decoder_drop_rate:
-    distribution: uniform
-    min: 0.0
-    max: 0.3

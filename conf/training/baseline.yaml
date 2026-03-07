@@ -1,7 +1,8 @@
 batch_size: 128
 num_workers: 16
 seed: 42
-epochs: 10
+epochs: 100
 lr: 1e-3
+weight_decay: 0.0
 use_cosine_schedule: true
 warmup_epochs: 5

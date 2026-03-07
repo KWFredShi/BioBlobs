@@ -1,11 +1,11 @@
 # Baseline experiments on `proteinshake_ec` (EC level 1)
 
-Scope: encoder + mean pooling + MLP decoder only. No sweep / hyperparameter search.
+Scope: encoder + mean pooling + MLP decoder only, using W&B sweep tuning followed by fixed-seed evaluation.
 
 ## What is runnable today
 
 - Dataset path in this repo: `data/ec_proteinshake/`
-- Task setting: `datasets.dataset_name=ec` (always EC level 1)
+- Task setting: `datasets.dataset_name=ec` (currently EC level 1)
 - Available local splits: `random`, `structure`
 - Current class count at EC level 1: `7`
 
@@ -22,72 +22,101 @@ Split sizes already present in `data/ec_proteinshake/`:
 - PDB parsing / preprocessing workers are controlled separately by `datasets.preprocessing.num_workers`
 - If you change `datasets.edge_types`, clear `data/ec_proteinshake/cache/` before rerunning
 
-## Smoke test
+## Hyperparameter sweep for `gvp` on EC random split
 
-Use this first to confirm the baseline entrypoint works on your machine:
+Use the dedicated sweep preset in two steps.
 
-```bash
-.venv/bin/python run_bioblobs_lightning.py --config-name baseline_example \
-  datasets.test_mode=true \
-  datasets.preprocessing.num_workers=1 \
-  training.epochs=1 \
-  training.batch_size=2 \
-  training.num_workers=0 \
-  wandb.use_wandb=false
-```
-
-## Full baseline runs
-
-For `gvp`, `gearnet`, and `gearnet_edge`:
+1. Create the sweep on a login node or in an interactive shell:
 
 ```bash
-for split in random structure; do
-  for encoder in gvp gearnet gearnet_edge; do
-    .venv/bin/python run_bioblobs_lightning.py --config-name baseline_example \
-      encoders=$encoder \
-      datasets.split=$split \
-      datasets.test_mode=false \
-      datasets.preprocessing.num_workers=8 \
-      training.epochs=100 \
-      training.batch_size=128 \
-      training.num_workers=8 \
-      wandb.job_name=ec_level1_${split}_${encoder}
-  done
-done
+.venv/bin/wandb sweep conf/sweeps/baseline_gvp_ec_random.yaml
 ```
 
-For `esm2_static`:
+This prints a sweep id in the form `ENTITY/PROJECT/SWEEP_ID`.
+
+2. Submit one or more sweep-agent jobs:
 
 ```bash
-# First run will build residue-embedding cache in data/ec_proteinshake/esm2_static_cache/
-.venv/bin/python run_bioblobs_lightning.py --config-name baseline_example \
-  encoders=esm2_static \
-  datasets.split=random \
-  datasets.test_mode=false \
-  datasets.preprocessing.num_workers=8 \
-  training.epochs=100 \
-  training.batch_size=64 \
-  training.num_workers=8 \
-  encoders.precompute_device=cpu \
-  wandb.job_name=ec_level1_random_esm2_static
-
-.venv/bin/python run_bioblobs_lightning.py --config-name baseline_example \
-  encoders=esm2_static \
-  datasets.split=structure \
-  datasets.test_mode=false \
-  datasets.preprocessing.num_workers=8 \
-  training.epochs=100 \
-  training.batch_size=64 \
-  training.num_workers=8 \
-  encoders.precompute_device=cpu \
-  wandb.job_name=ec_level1_structure_esm2_static
+SWEEP_ID=<ENTITY/PROJECT/SWEEP_ID> \
+sbatch sbatch_files/baseline_gvp_sweep_agent.sh
 ```
 
-Notes:
+To run multiple agents in parallel, submit the same sbatch file multiple times. Each job runs one W&B agent process on one GPU.
 
-- If you have a usable GPU for ESM2 cache generation, switch `encoders.precompute_device=cuda`
-- `esm2_static` usually needs a smaller batch size than the structural encoders
-- Outputs are written under `outputs/${wandb.job_name}/...`
+The remaining sbatch file for tuning is:
+
+- `sbatch_files/baseline_gvp_sweep_agent.sh`
+
+Default sweep behavior:
+
+- Base config: `baseline_example`
+- Fixed sweep budget: `training.epochs=40`
+- Metric: `best_val_acc`
+- Search method: bayes + HyperBand early termination
+- Run cap: `12`
+
+Sweep pool:
+
+- `training.lr`: log-uniform `[1e-4, 3e-3]`
+- `training.batch_size`: `[64, 128]`
+- `training.weight_decay`: `[0.0, 1e-5, 1e-4]`
+- `training.warmup_epochs`: `[0, 5]`
+- `encoders.drop_rate`: `[0.0, 0.1, 0.2]`
+- `decoders.drop_rate`: `[0.0, 0.1, 0.2]`
+- `encoders.num_layers`: `[2, 3, 4]`
+
+Each sweep run logs:
+
+- `best_val_acc`
+- `best_val_loss`
+- `test_acc`
+- `test_loss`
+- `best_checkpoint_path`
+- `resolved_cfg` in W&B config for later export/reuse
+
+## Fixed-seed evaluation from the best sweep run
+
+After the sweep finishes, evaluate the best hyperparameters with fixed seeds `0`, `1`, `2`:
+
+```bash
+SWEEP_ID=<ENTITY/PROJECT/SWEEP_ID> \
+NUM_RUNS=3 \
+sbatch sbatch_files/baseline_gvp_seed_eval.sh
+```
+
+`num_runs` can only be `1`, `2`, or `3`, mapped to:
+
+- `1 -> [0]`
+- `2 -> [0, 1]`
+- `3 -> [0, 1, 2]`
+
+The remaining sbatch file for seed evaluation is:
+
+- `sbatch_files/baseline_gvp_seed_eval.sh`
+
+Optional overrides can be passed through the sbatch environment. Example:
+
+```bash
+SWEEP_ID=<ENTITY/PROJECT/SWEEP_ID> \
+NUM_RUNS=3 \
+EXTRA_OVERRIDES='training.epochs=100 training.batch_size=128' \
+sbatch sbatch_files/baseline_gvp_seed_eval.sh
+```
+
+Outputs are written under:
+
+- `outputs/best_configs/<experiment_id>/<sweep_id>/best_config.yaml`
+- `outputs/seed_runs/<experiment_id>/<sweep_id>/summary.json`
+- `outputs/seed_runs/<experiment_id>/<sweep_id>/summary.csv`
+
+The seed summary reports:
+
+- per-seed `best_val_acc`, `best_val_loss`, `test_acc`, `test_loss`
+- aggregate `best_val_acc mean/std`
+- aggregate `test_acc mean/std`
+- aggregate `test_loss mean/std`
+
+Primary reported result: `test_acc mean +- std`
 
 ## Gaps that currently block or trip runs
 

@@ -312,11 +312,16 @@ class BioBlobsLightningModule(pl.LightningModule):
         Returns:
             Optimizer or dict with optimizer and scheduler
         """
-        # Get learning rate from config
+        # Get optimizer hyperparameters from config
         lr = self.cfg.training.get('lr', 1e-3)
+        weight_decay = self.cfg.training.get('weight_decay', 0.0)
         
         # Create optimizer (Adam by default)
-        optimizer = torch.optim.Adam(self.model.parameters(), lr=lr)
+        optimizer = torch.optim.Adam(
+            self.model.parameters(),
+            lr=lr,
+            weight_decay=weight_decay,
+        )
         
         # Setup learning rate scheduler if enabled
         if self.cfg.training.get('use_cosine_schedule', False):

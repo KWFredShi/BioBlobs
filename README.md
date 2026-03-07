@@ -49,8 +49,44 @@ python run_bioblobs_lightning.py \
 
 Notes:
 - `baseline_example.yaml` sets `partitioners=none`, `codebooks=none`, `encoders=gvp`, `decoders=mlp`, and `pooling=mean`.
-- `baseline_example.yaml` also overrides dataset defaults to `datasets.test_mode=false` and `datasets.edge_types=knn_30`.
+- `baseline_example.yaml` also overrides dataset defaults to `datasets.test_mode=false` and `datasets.edge_types=eps_8`.
 - Enable W&B explicitly with `wandb.use_wandb=true` (default is `false`).
+- The runner now saves `resolved_config.yaml`, `metrics_summary.json`, and tests from the best validation checkpoint rather than the last epoch weights.
+
+### Baseline Sweep + Fixed-Seed Eval
+
+Run the preset W&B sweep for `gvp` on EC random split:
+
+```bash
+wandb sweep conf/sweeps/baseline_gvp_ec_random.yaml
+wandb agent <ENTITY/PROJECT/SWEEP_ID>
+```
+
+The preset tunes:
+
+- `training.lr`
+- `training.batch_size`
+- `training.weight_decay`
+- `training.warmup_epochs`
+- `encoders.drop_rate`
+- `decoders.drop_rate`
+- `encoders.num_layers`
+
+Then run the best config with up to 3 fixed seeds:
+
+```bash
+python run_baseline_seed_runs.py \
+  --sweep-id <ENTITY/PROJECT/SWEEP_ID> \
+  --num-runs 3
+```
+
+Fixed-seed mapping:
+
+- `--num-runs 1` -> seed `0`
+- `--num-runs 2` -> seeds `0,1`
+- `--num-runs 3` -> seeds `0,1,2`
+
+The seed-eval command exports the selected best config to `outputs/best_configs/...` and writes aggregate summaries to `outputs/seed_runs/...` with test `mean +- std`.
 
 ### Partitioner + Multiple Instance Learning Training 
 
