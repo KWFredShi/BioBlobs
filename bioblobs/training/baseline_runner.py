@@ -326,7 +326,13 @@ def run_baseline_experiment(
     if not best_checkpoint_path:
         raise RuntimeError("Training finished without a best checkpoint path.")
 
-    test_results = trainer.test(dataloaders=test_loader, ckpt_path=best_checkpoint_path)
+    # The checkpoint was created by this run and contains OmegaConf objects, so
+    # we opt into the full trusted restore path for evaluation on the best model.
+    test_results = trainer.test(
+        dataloaders=test_loader,
+        ckpt_path=best_checkpoint_path,
+        weights_only=False,
+    )
     if not test_results:
         raise RuntimeError("Trainer returned no test metrics.")
 

@@ -71,10 +71,11 @@ class _FakeTrainer:
             if hasattr(callback, "best_model_path"):
                 callback.best_model_path = str(Path(self.kwargs["default_root_dir"]) / "best.ckpt")
 
-    def test(self, dataloaders=None, ckpt_path=None):
+    def test(self, dataloaders=None, ckpt_path=None, weights_only=None):
         self.test_args = {
             "dataloaders": dataloaders,
             "ckpt_path": ckpt_path,
+            "weights_only": weights_only,
         }
         return [{"test_acc": 0.77, "test_loss": 0.23}]
 
@@ -109,6 +110,7 @@ def test_run_baseline_experiment_uses_best_checkpoint_and_writes_summaries(
     trainer = _FakeTrainer.last_instance
     assert trainer is not None
     assert trainer.test_args["ckpt_path"] == str(tmp_path / "best.ckpt")
+    assert trainer.test_args["weights_only"] is False
 
     resolved_config_path = tmp_path / "resolved_config.yaml"
     assert resolved_config_path.exists()
