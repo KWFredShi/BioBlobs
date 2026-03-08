@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 
 import wandb
@@ -17,6 +18,26 @@ from bioblobs.training.baseline_runner import (
 )
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Run a single W&B sweep agent trial for baseline experiments.",
+    )
+    parser.add_argument(
+        "--config-name",
+        default="baseline_example",
+        help="Hydra config name to compose before applying W&B sweep parameters.",
+    )
+    parser.add_argument(
+        "--compose-override",
+        action="append",
+        default=[],
+        dest="compose_overrides",
+        help="Hydra override applied during config composition. Repeat as needed.",
+    )
+    args, _unknown = parser.parse_known_args()
+    return args
+
+
 def _sweep_parameters() -> dict[str, object]:
     return {
         str(key): value
@@ -27,10 +48,11 @@ def _sweep_parameters() -> dict[str, object]:
 
 def main() -> None:
     """Run a single W&B sweep agent trial."""
+    args = parse_args()
     wandb.init()
     sweep_parameters = _sweep_parameters()
 
-    cfg = compose_config("baseline_example")
+    cfg = compose_config(args.config_name, overrides=args.compose_overrides)
     cfg = apply_parameter_updates(cfg, sweep_parameters)
     cfg.wandb.use_wandb = True
     cfg.wandb.job_name = "baseline_sweep"
@@ -41,6 +63,8 @@ def main() -> None:
     output_dir = ensure_output_dir(Path("outputs") / "sweeps" / experiment_id / run_id)
 
     logger.info("Sweep parameters: {}", sweep_parameters)
+    if args.compose_overrides:
+        logger.info("Compose overrides: {}", args.compose_overrides)
     result = run_baseline_experiment(
         cfg,
         output_dir,

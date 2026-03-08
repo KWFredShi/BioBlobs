@@ -88,6 +88,8 @@ Fixed-seed mapping:
 
 The seed-eval command exports the selected best config to `outputs/best_configs/...` and writes aggregate summaries to `outputs/seed_runs/...` with test `mean +- std`.
 
+For the full EC baseline matrix, including `structure`, `gearnet`, `gearnet_edge`, `esm2_static`, and the ESM2 cache warmup workflow, use [baselines_exp.md](baselines_exp.md).
+
 ### Partitioner + Multiple Instance Learning Training 
 
 Use the MIL configuration to train/test on EC with:

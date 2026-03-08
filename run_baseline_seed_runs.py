@@ -7,7 +7,7 @@ from pathlib import Path
 
 import wandb
 from loguru import logger
-from omegaconf import ListConfig, OmegaConf
+from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from bioblobs.training.baseline_runner import (
     clone_config,
@@ -55,6 +55,13 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _resolved_section(cfg: DictConfig, section_name: str) -> dict[str, object]:
+    section = cfg.get(section_name)
+    if section is None:
+        return {}
+    return OmegaConf.to_container(section, resolve=True)  # type: ignore[return-value]
+
+
 def _merge_seed_tags(existing_tags: object, sweep_id: str) -> list[str]:
     tags = []
     if isinstance(existing_tags, (list, ListConfig)):
@@ -91,7 +98,7 @@ def main() -> None:
     base_cfg.wandb.job_type = "seed_eval"
     base_cfg.wandb.group = build_seed_group(base_cfg, args.sweep_id)
     base_cfg.wandb.tags = _merge_seed_tags(base_cfg.wandb.get("tags"), args.sweep_id)
-    base_cfg.wandb.job_name = f"seed_eval_{experiment_id}"
+    base_cfg.wandb.job_name = "seed_eval"
 
     output_dir = seed_eval_output_dir(Path("outputs") / "seed_runs", experiment_id, args.sweep_id)
     per_seed_results: list[dict[str, object]] = []
@@ -102,7 +109,7 @@ def main() -> None:
     for seed in seeds:
         seed_cfg = clone_config(base_cfg, resolve=False)
         seed_cfg.training.seed = seed
-        seed_cfg.wandb.job_name = f"seed_eval_{experiment_id}_seed{seed}"
+        seed_cfg.wandb.job_name = f"seed_eval_seed{seed}"
 
         seed_output_dir = output_dir / f"seed_{seed}"
         result = run_baseline_experiment(seed_cfg, seed_output_dir)
@@ -121,22 +128,9 @@ def main() -> None:
         "best_run_metadata_path": export_paths["best_run_metadata_path"],
         "fixed_seeds": seeds,
         "best_hyperparameters": {
-            "training": {
-                "lr": base_cfg.training.lr,
-                "batch_size": base_cfg.training.batch_size,
-                "weight_decay": base_cfg.training.weight_decay,
-                "warmup_epochs": base_cfg.training.warmup_epochs,
-                "epochs": base_cfg.training.epochs,
-                "use_cosine_schedule": base_cfg.training.use_cosine_schedule,
-            },
-            "encoders": {
-                "name": base_cfg.encoders.name,
-                "num_layers": base_cfg.encoders.num_layers,
-                "drop_rate": base_cfg.encoders.drop_rate,
-            },
-            "decoders": {
-                "drop_rate": base_cfg.decoders.drop_rate,
-            },
+            "training": _resolved_section(base_cfg, "training"),
+            "encoders": _resolved_section(base_cfg, "encoders"),
+            "decoders": _resolved_section(base_cfg, "decoders"),
         },
         "aggregate": aggregate,
         "per_seed_results": [

@@ -1,6 +1,17 @@
 program: run_bioblobs_sweep.py
 project: BioBlobs
 method: bayes
+command:
+  - "${env}"
+  - "${interpreter}"
+  - "${program}"
+  - "--config-name"
+  - "baseline_example"
+  - "--compose-override"
+  - "encoders=gvp"
+  - "--compose-override"
+  - "datasets.split=random"
+  - "${args_no_hyphens}"
 
 metric:
   name: best_val_acc
@@ -33,4 +44,4 @@ parameters:
   decoders.drop_rate:
     values: [0.0, 0.1, 0.2]
   encoders.num_layers:
-    values: [2, 3, 4]
+    values: [2, 3]
