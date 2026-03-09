@@ -20,3 +20,4 @@ __pycache__
 /docs
 /.claude
 /sbatch_files/logs
+/experiments

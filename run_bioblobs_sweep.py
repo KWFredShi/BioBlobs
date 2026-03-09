@@ -10,6 +10,7 @@ from loguru import logger
 
 from bioblobs.training.baseline_runner import (
     apply_parameter_updates,
+    build_run_name,
     compose_config,
     derive_experiment_id,
     ensure_output_dir,
@@ -57,6 +58,8 @@ def main() -> None:
     cfg.wandb.use_wandb = True
     cfg.wandb.job_name = "baseline_sweep"
     cfg.wandb.job_type = "sweep_train"
+
+    wandb.run.name = build_run_name(cfg)
 
     run_id = sanitize_path_component(getattr(wandb.run, "id", wandb.run.name))
     experiment_id = derive_experiment_id(cfg)

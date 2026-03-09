@@ -3,6 +3,52 @@
 
 # BioBlobs: Differentiable Graph Partitioning for Protein Representation Learning
 
+## Framework Overview
+
+```
++-----------------------------+
+|      Protein Structure      |
+|  nodes: residues / atoms    |
+|  edges: spatial contacts    |
++-----------------------------+
+              |
+              v
++-----------------------------+
+|          Encoder            |
+|  GVP / GearNet / ESM2       |
++-----------------------------+
+              |  node features  N x D
+              |
+      +-------+-------+
+      |               |
+  (baseline)      (BioBlobs)
+      |               |
+      v               v
++----------+   +------------------+
+|  Pooling |   |   Partitioner    |
+| mean/max |   | Louvain/DiffPool |
++----------+   +------------------+
+      |               |  blobs  K x D
+      |               v
+      |        +------------------+
+      |        |   VQ Codebook    |  (optional)
+      |        +------------------+
+      |               |
+      v               v
++----------+   +------------------+
+|   MLP    |   |   MIL Decoder    |
+|  Decoder |   | attention pooling|
++----------+   +------------------+
+      |               |
+      +-------+-------+
+              |
+              v
++-----------------------------+
+|        Logits  B x C        |
+|  Attention Weights  B x K   |
++-----------------------------+
+```
+
 ## Installation
 
 Create and activate a local uv virtual environment in this codebase:
