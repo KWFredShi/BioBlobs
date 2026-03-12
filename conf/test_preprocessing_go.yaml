@@ -1,0 +1,17 @@
+defaults:
+  - datasets: go
+  - encoders: gvp
+  - partitioners: none
+  - codebooks: none
+  - decoders: mlp
+  - training: baseline
+  - tasks: multi-label
+  - _self_
+
+datasets:
+  test_mode: false
+  edge_types: eps_8
+
+training:
+  batch_size: 4
+  num_workers: 0

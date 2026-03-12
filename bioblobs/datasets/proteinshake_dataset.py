@@ -1,11 +1,12 @@
 from tqdm import tqdm
 import torch
-import torch.utils.data as data
 from torch_geometric.loader import DataLoader
 from loguru import logger
 import time
 
 from ..modules.encoders.config import resolve_encoder_name
+from .proteinshake.adapter import load_prepared_structures
+from .task_dataset import TaskDataset
 
 
 def create_dataloader(dataset, batch_size=128, num_workers=0, shuffle=True):
@@ -20,52 +21,10 @@ def create_dataloader(dataset, batch_size=128, num_workers=0, shuffle=True):
     )
 
 
-class ProteinClassificationDataset(data.Dataset):
-    """
-    A map-style `torch.utils.data.Dataset` for protein classification tasks.
-    Transforms JSON/dictionary-style protein structures into featurized protein graphs
-    with protein-wise labels for classification.
+class ProteinClassificationDataset(TaskDataset):
+    """Backward-compatible alias for the generic task dataset wrapper."""
 
-    Expected data format:
-    [
-        {
-            "name": "protein_id",
-            "seq": "SEQUENCE",
-            "coords": [[[x,y,z],...], ...],
-            "label": class_id  # Integer label for classification
-        },
-        ...
-    ]
-
-    Returns graphs with additional 'y' attribute for classification labels.
-    Featurization is delegated to the injected ``featurizer`` (a ``BaseFeaturizer``).
-    """
-
-    def __init__(
-        self,
-        data_list,
-        num_classes=None,
-        featurizer=None,
-    ):
-        super(ProteinClassificationDataset, self).__init__()
-
-        if featurizer is None:
-            raise ValueError("featurizer cannot be None")
-
-        self.data_list = data_list
-        self.node_counts = [len(e["seq"]) for e in data_list]
-        self.num_classes = num_classes or self._infer_num_classes(data_list)
-        self.featurizer = featurizer
-
-    def _infer_num_classes(self, data_list):
-        labels = [item.get("label", 0) for item in data_list if "label" in item]
-        return max(labels) + 1 if labels else 1
-
-    def __len__(self):
-        return len(self.data_list)
-
-    def __getitem__(self, i):
-        return self.featurizer.featurize(self.data_list[i])
+    pass
 
 
 def download_and_prepare_ec_dataset(cfg):
@@ -438,7 +397,7 @@ def load_from_pdb_csv_structure(cfg):
     logger.info(f"Converting EC strings to integer labels for level {ec_level}...")
     for split_name in ["train", "val", "test"]:
         for structure in structures[split_name]:
-            ec_full = structure["ec_string"]
+            ec_full = structure["target_payload"]
             ec_parts = ec_full.split(".")
 
             if len(ec_parts) > ec_level - 1:
@@ -456,6 +415,11 @@ def load_from_pdb_csv_structure(cfg):
                 )
                 structure["label"] = 0  # Default to 0 if not enough levels
 
+    return finalize_task_datasets(cfg, structures, num_classes)
+
+
+def finalize_task_datasets(cfg, structures, num_classes):
+    """Attach optional preprocessing and wrap structure dicts as datasets."""
     # Load/generate partitions only for hard / precomputed partitioners.
     partitioner_cfg = cfg.get('partitioners', {})
     if (
@@ -501,13 +465,13 @@ def load_from_pdb_csv_structure(cfg):
     featurizer = build_featurizer(cfg)
 
     # Create datasets
-    train_dataset = ProteinClassificationDataset(
+    train_dataset = TaskDataset(
         structures["train"], num_classes=num_classes, featurizer=featurizer
     )
-    val_dataset = ProteinClassificationDataset(
+    val_dataset = TaskDataset(
         structures["val"], num_classes=num_classes, featurizer=featurizer
     )
-    test_dataset = ProteinClassificationDataset(
+    test_dataset = TaskDataset(
         structures["test"], num_classes=num_classes, featurizer=featurizer
     )
 
@@ -520,15 +484,14 @@ def load_from_pdb_csv_structure(cfg):
 
 def get_dataset(cfg):
     """
-    Get train, validation, and test datasets for the specified protein classification task.
+    Get train, validation, and test datasets for the specified protein task.
 
-    For EC dataset: Uses PDB+CSV structure with Biopandas parsing and parallel processing.
-    For GO dataset: Delegates to go_dataset.py (unchanged).
-    Other datasets: Not yet implemented.
+    EC keeps the existing PDB+CSV preparation path.
+    GO and Pfam use the ProteinShake adapter path with task-specific targets.
 
     Args:
         cfg: Full configuration object (DictConfig or dict) containing:
-            - datasets.dataset_name (str): Name of the dataset ('ec', 'go')
+            - datasets.dataset_name (str): Name of the dataset ('ec', 'go', 'pfam')
             - datasets.split (str): Split method ('random', 'structure')
             - datasets.split_similarity_threshold (float): Similarity threshold for splitting
             - datasets.data_dir (str): Directory to store/load data files
@@ -577,10 +540,13 @@ def get_dataset(cfg):
         # Load using Biopandas with parallel processing
         return load_from_pdb_csv_structure(cfg)
 
-    else:
-        raise ValueError(
-            f"Unknown dataset: {dataset_name}. Only 'ec' and 'go' are currently supported."
-        )
+    if dataset_name in {"go", "pfam"}:
+        structures, num_classes = load_prepared_structures(cfg)
+        return finalize_task_datasets(cfg, structures, num_classes)
+
+    raise ValueError(
+        f"Unknown dataset: {dataset_name}. Supported datasets: 'ec', 'go', 'pfam'."
+    )
 
 
 def get_partition_cache_path(cfg, split_set: str):

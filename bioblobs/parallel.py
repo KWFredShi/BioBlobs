@@ -33,8 +33,8 @@ def _process_single_pdb(args):
     """Worker function to process a single PDB file in parallel.
 
     Args:
-        args: Tuple of (pdb_id, pdb_path, ec_string, min_completion)
-              where ec_string is the full EC number (e.g., "3.1.3.16")
+        args: Tuple of (pdb_id, pdb_path, target_payload, min_completion)
+              where ``target_payload`` is task-specific serializable metadata.
 
     Returns:
         Tuple of (structure_dict or None, error_message or None)
@@ -46,7 +46,7 @@ def _process_single_pdb(args):
         validate_backbone_completion,
     )
 
-    pdb_id, pdb_path, ec_string, min_completion = args
+    pdb_id, pdb_path, target_payload, min_completion = args
 
     try:
         df = parse_pdb_file(str(pdb_path))
@@ -62,7 +62,7 @@ def _process_single_pdb(args):
             "name": pdb_id,
             "seq": adjusted_seq,
             "coords": coords,
-            "ec_string": ec_string,
+            "target_payload": target_payload,
             "resnum": resnums,
         }
         return structure, None

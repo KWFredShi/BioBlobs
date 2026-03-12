@@ -144,11 +144,12 @@ def test_framework_uses_mlp_without_partitioner():
     print("=" * 70)
 
     cfg = OmegaConf.create(
-        {
-            "encoders": {
-                "_target_": (
-                    "bioblobs.modules.encoders.precomputed_encoder."
-                    "PrecomputedNodeFeatureEncoder"
+            {
+                "encoders": {
+                    "name": "esm2_static",
+                    "_target_": (
+                        "bioblobs.modules.encoders.precomputed_encoder."
+                        "PrecomputedNodeFeatureEncoder"
                 ),
                 "model_name": "facebook/esm2_t6_8M_UR50D",
                 "output_dim": 16,
@@ -190,11 +191,12 @@ def test_framework_uses_mil_with_partitioner():
     print("=" * 70)
 
     cfg = OmegaConf.create(
-        {
-            "encoders": {
-                "_target_": (
-                    "bioblobs.modules.encoders.precomputed_encoder."
-                    "PrecomputedNodeFeatureEncoder"
+            {
+                "encoders": {
+                    "name": "esm2_static",
+                    "_target_": (
+                        "bioblobs.modules.encoders.precomputed_encoder."
+                        "PrecomputedNodeFeatureEncoder"
                 ),
                 "model_name": "facebook/esm2_t6_8M_UR50D",
                 "output_dim": 16,

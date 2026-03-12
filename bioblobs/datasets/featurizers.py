@@ -52,6 +52,18 @@ NUM_AMINO_ACIDS = 21  # 20 standard amino acids + X for unknown
 # Shared helper
 # ---------------------------------------------------------------------------
 
+def _label_to_tensor(label, *, device: str):
+    """Convert scalar or dense multi-label targets to the appropriate tensor dtype."""
+    if isinstance(label, np.ndarray):
+        if label.ndim == 0:
+            return torch.tensor(label.item(), dtype=torch.long, device=device)
+        return torch.tensor(label.tolist(), dtype=torch.float32, device=device)
+
+    if isinstance(label, (list, tuple)):
+        return torch.tensor(label, dtype=torch.float32, device=device)
+
+    return torch.tensor(label, dtype=torch.long, device=device)
+
 def _parse_edge_types(edge_types: str) -> tuple:
     """Parse an edge_types string (e.g. 'knn_30') into (method, value)."""
     parts = edge_types.split("_")
@@ -230,7 +242,7 @@ class GVPFeaturizer(BaseFeaturizer):
             )
 
             label = protein.get("label", 0)
-            y = torch.tensor(label, dtype=torch.long, device=self.device)
+            y = _label_to_tensor(label, device=self.device)
 
         data = torch_geometric.data.Data(
             x=X_ca,
@@ -366,7 +378,7 @@ class GearNetFeaturizer(BaseFeaturizer):
             node_feat, edge_feat = map(torch.nan_to_num, (node_feat, edge_feat))
 
             label = protein.get("label", 0)
-            y = torch.tensor(label, dtype=torch.long, device=self.device)
+            y = _label_to_tensor(label, device=self.device)
 
         data = torch_geometric.data.Data(
             x=X_ca,
@@ -482,7 +494,7 @@ class ESM2StaticGraphFeaturizer(BaseFeaturizer):
             edge_index = self._build_edge_index(x_ca, mask)
 
             label = protein.get("label", 0)
-            y = torch.tensor(label, dtype=torch.long, device=self.device)
+            y = _label_to_tensor(label, device=self.device)
 
         data = torch_geometric.data.Data(
             x=x_ca,

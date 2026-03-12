@@ -88,7 +88,10 @@ def ensure_output_dir(path: str | Path) -> Path:
 
 def derive_experiment_id(cfg: DictConfig) -> str:
     """Derive a stable experiment slug from the resolved baseline config."""
-    return f"{cfg.datasets.dataset_name}_{cfg.datasets.split}_{cfg.encoders.name}"
+    dataset_slug = cfg.datasets.dataset_name
+    if cfg.datasets.dataset_name == "go":
+        dataset_slug = f"{dataset_slug}_{cfg.datasets.get('go_branch', 'molecular_function')}"
+    return f"{dataset_slug}_{cfg.datasets.split}_{cfg.encoders.name}"
 
 
 def sanitize_path_component(value: str) -> str:
@@ -115,6 +118,8 @@ def save_json(payload: dict[str, Any], path: str | Path) -> Path:
 
 def build_run_name(cfg: DictConfig) -> str:
     dataset_name = cfg.datasets.dataset_name
+    if dataset_name == "go":
+        dataset_name = f"{dataset_name}_{cfg.datasets.get('go_branch', 'molecular_function')}"
     split_name = cfg.datasets.split
     encoder_name = cfg.encoders.name
     job_name = cfg.get("wandb", {}).get("job_name", "baseline")
@@ -137,8 +142,12 @@ def _to_float(value: Any) -> float | None:
 class BestMetricTracker(pl.Callback):
     """Track the best validation metrics seen during training."""
 
-    def __init__(self) -> None:
+    def __init__(self, monitor_metric: str, monitor_mode: str) -> None:
         super().__init__()
+        self.monitor_metric = monitor_metric
+        self.monitor_mode = monitor_mode
+        self.best_val_metric: float | None = None
+        self.best_val_metric_epoch: int | None = None
         self.best_val_acc: float | None = None
         self.best_val_acc_epoch: int | None = None
         self.best_val_loss: float | None = None
@@ -147,6 +156,20 @@ class BestMetricTracker(pl.Callback):
     def on_validation_epoch_end(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
         metrics = trainer.callback_metrics
         current_epoch = int(trainer.current_epoch)
+
+        monitored_value = _to_float(metrics.get(self.monitor_metric))
+        if monitored_value is not None:
+            is_better = False
+            if self.best_val_metric is None:
+                is_better = True
+            elif self.monitor_mode == "min":
+                is_better = monitored_value < self.best_val_metric
+            else:
+                is_better = monitored_value > self.best_val_metric
+
+            if is_better:
+                self.best_val_metric = monitored_value
+                self.best_val_metric_epoch = current_epoch
 
         val_acc = _to_float(metrics.get("val_acc"))
         if val_acc is not None and (self.best_val_acc is None or val_acc > self.best_val_acc):
@@ -235,6 +258,19 @@ def _update_wandb_run_metadata(logger_instance: WandbLogger | None, result: dict
             experiment.summary[key] = value
 
 
+def _checkpoint_filename_for_metric(monitor_metric: str) -> str:
+    return f"best-{{epoch:02d}}-{{{monitor_metric}:.4f}}"
+
+
+def _scalar_test_metrics(test_metrics: dict[str, Any]) -> dict[str, float]:
+    payload: dict[str, float] = {}
+    for key, value in test_metrics.items():
+        numeric_value = _to_float(value)
+        if numeric_value is not None:
+            payload[key] = numeric_value
+    return payload
+
+
 def run_baseline_experiment(
     cfg: DictConfig,
     output_dir: str | Path,
@@ -287,17 +323,25 @@ def run_baseline_experiment(
     logger.success("Trainable parameters: {:,}", trainable_params)
 
     wandb_logger = create_wandb_logger(cfg, output_dir, experiment=wandb_experiment)
-    best_metric_tracker = BestMetricTracker()
+    monitor_metric = cfg.tasks.get("monitor_metric", "val_acc")
+    monitor_mode = cfg.tasks.get("monitor_mode", "max")
+    primary_metric_name = cfg.tasks.get("primary_metric", "accuracy")
+
+    best_metric_tracker = BestMetricTracker(monitor_metric, monitor_mode)
     checkpoint_callback = ModelCheckpoint(
         dirpath=str(output_dir),
-        filename="best-{epoch:02d}-{val_acc:.4f}",
-        monitor="val_acc",
-        mode="max",
+        filename=_checkpoint_filename_for_metric(monitor_metric),
+        monitor=monitor_metric,
+        mode=monitor_mode,
         save_top_k=1,
         save_last=save_last_checkpoint,
     )
     callbacks: list[pl.Callback] = [checkpoint_callback, best_metric_tracker]
-    logger.success("Checkpoint callback configured (monitor: val_acc)")
+    logger.success(
+        "Checkpoint callback configured (monitor: {}, mode: {})",
+        monitor_metric,
+        monitor_mode,
+    )
 
     if cfg.training.get("use_cosine_schedule", False):
         callbacks.append(LearningRateMonitor(logging_interval="epoch"))
@@ -337,22 +381,33 @@ def run_baseline_experiment(
         raise RuntimeError("Trainer returned no test metrics.")
 
     test_metrics = test_results[0]
+    scalar_test_metrics = _scalar_test_metrics(test_metrics)
+    primary_test_metric_key = f"test_{primary_metric_name}"
+    if primary_metric_name == "accuracy" and primary_test_metric_key not in scalar_test_metrics:
+        primary_test_metric_key = "test_acc"
+
     result = {
         "experiment_id": derive_experiment_id(cfg),
         "run_name": build_run_name(cfg),
         "output_dir": str(output_dir),
         "resolved_config_path": str(output_dir / "resolved_config.yaml"),
         "best_checkpoint_path": best_checkpoint_path,
+        "best_val_metric": best_metric_tracker.best_val_metric,
+        "best_val_metric_name": monitor_metric,
+        "best_val_metric_epoch": best_metric_tracker.best_val_metric_epoch,
         "best_val_acc": best_metric_tracker.best_val_acc,
         "best_val_acc_epoch": best_metric_tracker.best_val_acc_epoch,
         "best_val_loss": best_metric_tracker.best_val_loss,
         "best_val_loss_epoch": best_metric_tracker.best_val_loss_epoch,
+        "test_primary_metric": _to_float(scalar_test_metrics.get(primary_test_metric_key)),
+        "test_primary_metric_name": primary_metric_name,
         "test_acc": _to_float(test_metrics.get("test_acc")),
         "test_loss": _to_float(test_metrics.get("test_loss")),
         "total_params": total_params,
         "trainable_params": trainable_params,
         "resolved_config": config_to_container(cfg, resolve=True),
     }
+    result.update(scalar_test_metrics)
 
     _update_wandb_run_metadata(wandb_logger, result)
 
@@ -361,9 +416,20 @@ def run_baseline_experiment(
     result["metrics_summary_path"] = str(metrics_path)
 
     logger.info("Test Results:")
-    logger.info("  Test Loss: {:.4f}", result["test_loss"])
-    logger.info("  Test Acc:  {:.4f}", result["test_acc"])
-    logger.info("Best Val Acc: {:.4f}", result["best_val_acc"])
+    if result["test_loss"] is not None:
+        logger.info("  Test Loss: {:.4f}", result["test_loss"])
+    if result["test_primary_metric"] is not None:
+        logger.info(
+            "  Test {}: {:.4f}",
+            result["test_primary_metric_name"],
+            result["test_primary_metric"],
+        )
+    if result["best_val_metric"] is not None:
+        logger.info(
+            "Best {}: {:.4f}",
+            result["best_val_metric_name"],
+            result["best_val_metric"],
+        )
     logger.info("Best checkpoint: {}", result["best_checkpoint_path"])
 
     return result

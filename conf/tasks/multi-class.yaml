@@ -1,2 +1,9 @@
+problem_type: multi_class
+loss: cross_entropy
 metrics:
   - accuracy
+  - macro_precision
+  - macro_recall
+monitor_metric: val_acc
+monitor_mode: max
+primary_metric: accuracy

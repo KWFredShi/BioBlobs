@@ -1,0 +1,13 @@
+dataset_name: pfam
+split: random
+split_similarity_threshold: 0.7
+data_dir: /home/wangx86/ongoing/BioBlobs/data
+test_mode: true
+edge_types: eps_8
+
+preprocessing:
+  use_biopandas: true
+  min_backbone_completion: 0.95
+  num_workers: 32
+
+device: cpu

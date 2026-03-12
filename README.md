@@ -101,6 +101,12 @@ Notes:
 - `baseline_example.yaml` also overrides dataset defaults to `datasets.test_mode=false` and `datasets.edge_types=eps_8`.
 - Enable W&B explicitly with `wandb.use_wandb=true` (default is `false`).
 - The runner now saves `resolved_config.yaml`, `metrics_summary.json`, and tests from the best validation checkpoint rather than the last epoch weights.
+- Supported ProteinShake task combos:
+  - EC / Pfam: `tasks=multi-class`
+  - GO: `datasets=go tasks=multi-label datasets.go_branch=<molecular_function|biological_process|cellular_component>`
+- Primary validation metric is task-specific:
+  - EC / Pfam: `val_acc`
+  - GO: `val_fmax`
 
 ### Baseline Sweep + Fixed-Seed Eval
 
@@ -167,6 +173,7 @@ python run_bioblobs_mil.py \
 
 Notes:
 - The script runs both training and test (`fit` then `test`) in one command.
+- The MIL entrypoint uses the same shared runner as the baseline entrypoint, including task-aware checkpoint monitoring and metric summaries.
 - Louvain partitions are loaded/generated automatically and cached under `datasets.data_dir/louvain_partition_cache`.
 - MIL decoder returns attention weights (`return_attention=true`) for blob-level interpretability.
 - Enable W&B with `wandb.use_wandb=true`.

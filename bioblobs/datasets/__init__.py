@@ -2,7 +2,6 @@
 
 # Import commonly used functions by default
 from .proteinshake_dataset import get_dataset, create_dataloader
-from .go_dataset import ProteinMultiLabelDataset
 from .download_dataset import download_data
 from .visualization import protein_to_pdb
 
@@ -13,7 +12,6 @@ from .visualization import protein_to_pdb
 __all__ = [
     'get_dataset',
     'create_dataloader',
-    'ProteinMultiLabelDataset',
     'download_data',
     'protein_to_pdb',
     # 'get_partitions',  # Available via explicit import

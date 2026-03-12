@@ -69,6 +69,7 @@ class BioBlobsFramework(nn.Module):
         self.decoder = self._build_decoder(cfg.decoders, num_classes)
         
         # Store configuration
+        self.task_problem_type = cfg.get("tasks", {}).get("problem_type", "multi_class")
         self.pooling = cfg.get('pooling', 'mean')
         self.num_classes = num_classes
         
@@ -303,8 +304,12 @@ class BioBlobsFramework(nn.Module):
         """
         with torch.no_grad():
             logits, _ = self.forward(batch_data)
-            probabilities = torch.softmax(logits, dim=-1)
-            predictions = torch.argmax(logits, dim=-1)
+            if self.task_problem_type == "multi_label":
+                probabilities = torch.sigmoid(logits)
+                predictions = probabilities >= 0.5
+            else:
+                probabilities = torch.softmax(logits, dim=-1)
+                predictions = torch.argmax(logits, dim=-1)
             return predictions, probabilities
     
 
