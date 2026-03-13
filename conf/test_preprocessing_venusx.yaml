@@ -1,0 +1,18 @@
+defaults:
+  - datasets: venusx_site_fragment
+  - encoders: gvp
+  - partitioners: none
+  - codebooks: none
+  - decoders: mlp
+  - training: baseline
+  - tasks: venusx_fragment_multiclass
+  - _self_
+
+datasets:
+  test_mode: true
+  edge_types: eps_8
+
+training:
+  epochs: 1
+  batch_size: 4
+  num_workers: 0

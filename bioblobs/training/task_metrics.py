@@ -34,6 +34,15 @@ def compute_multiclass_metrics(y_true, logits) -> dict[str, float]:
                 zero_division=0,
             )
         ),
+        "macro_f1": float(
+            metrics.f1_score(
+                y_true_np,
+                y_pred,
+                average="macro",
+                zero_division=0,
+            )
+        ),
+        "mcc": float(metrics.matthews_corrcoef(y_true_np, y_pred)),
     }
 
 

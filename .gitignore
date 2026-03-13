@@ -21,3 +21,7 @@ __pycache__
 /.claude
 /sbatch_files/logs
 /experiments
+/.pytest_cache
+!/docs/
+/docs/*
+!/docs/VenusX_Targets_and_Splits.md

@@ -157,7 +157,28 @@ def stitch_windows(
 
 def get_esm2_cache_root(cfg) -> Path:
     """Resolve the base cache directory for static ESM2 embeddings."""
-    return Path(cfg.datasets.data_dir) / "ec_proteinshake" / cfg.encoders.cache_dir
+    dataset_name = cfg.datasets.dataset_name
+
+    if dataset_name == "ec":
+        prepared_root = Path(cfg.datasets.data_dir) / "ec_proteinshake"
+    elif dataset_name in {"go", "pfam"}:
+        from .proteinshake.task_registry import get_prepared_root_name
+
+        prepared_root = (
+            Path(cfg.datasets.data_dir)
+            / get_prepared_root_name(dataset_name, cfg.datasets.get("go_branch"))
+        )
+    elif dataset_name == "venusx_site_fragment":
+        prepared_root = (
+            Path(cfg.datasets.data_dir)
+            / dataset_name
+            / cfg.datasets.target
+            / cfg.datasets.split_strategy
+        )
+    else:
+        prepared_root = Path(cfg.datasets.data_dir) / dataset_name
+
+    return prepared_root / cfg.encoders.cache_dir
 
 
 def get_esm2_split_cache_dir(cfg, split_name: str) -> Path:
@@ -348,8 +369,12 @@ def _iter_missing_structures(
     structures: Sequence[dict],
     overwrite_cache: bool,
 ) -> Iterable[dict]:
+    seen_cache_paths: set[Path] = set()
     for structure in structures:
         cache_path = Path(structure["esm2_cache_path"])
+        if cache_path in seen_cache_paths:
+            continue
+        seen_cache_paths.add(cache_path)
         if overwrite_cache or not cache_path.exists():
             yield structure
 
@@ -370,7 +395,10 @@ def prepare_esm2_embedding_cache(
 
     for structure in structures:
         structure["esm2_cache_path"] = str(
-            build_esm2_cache_path(split_cache_dir, structure["name"])
+            build_esm2_cache_path(
+                split_cache_dir,
+                structure.get("protein_uid", structure["name"]),
+            )
         )
 
     cache_root = split_cache_dir.parent

@@ -16,3 +16,5 @@ biopython
 biopandas
 py3Dmol
 transformers
+datasets
+huggingface_hub

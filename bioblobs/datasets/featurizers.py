@@ -64,6 +64,33 @@ def _label_to_tensor(label, *, device: str):
 
     return torch.tensor(label, dtype=torch.long, device=device)
 
+
+def _attach_optional_fields(data, protein: dict, *, device: str) -> None:
+    """Pass through task-specific metadata that downstream code may inspect."""
+    passthrough_fields = (
+        "sample_id",
+        "protein_uid",
+        "interpro_id",
+        "source_interpro_label",
+        "fragment_start",
+        "fragment_end",
+        "source_split",
+        "target",
+        "split_strategy",
+    )
+
+    for field_name in passthrough_fields:
+        if field_name in protein:
+            setattr(data, field_name, protein[field_name])
+
+    residue_target = protein.get("residue_target")
+    if residue_target is not None:
+        data.residue_target = torch.tensor(
+            residue_target,
+            dtype=torch.float32,
+            device=device,
+        )
+
 def _parse_edge_types(edge_types: str) -> tuple:
     """Parse an edge_types string (e.g. 'knn_30') into (method, value)."""
     parts = edge_types.split("_")
@@ -261,6 +288,8 @@ class GVPFeaturizer(BaseFeaturizer):
         if "partition" in protein and protein["partition"] is not None:
             data.partition = protein["partition"]
 
+        _attach_optional_fields(data, protein, device=self.device)
+
         return data
 
 
@@ -396,6 +425,8 @@ class GearNetFeaturizer(BaseFeaturizer):
         if "partition" in protein and protein["partition"] is not None:
             data.partition = protein["partition"]
 
+        _attach_optional_fields(data, protein, device=self.device)
+
         return data
 
 
@@ -510,6 +541,8 @@ class ESM2StaticGraphFeaturizer(BaseFeaturizer):
 
         if "partition" in protein and protein["partition"] is not None:
             data.partition = protein["partition"]
+
+        _attach_optional_fields(data, protein, device=self.device)
 
         return data
 

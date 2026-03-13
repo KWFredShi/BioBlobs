@@ -42,7 +42,7 @@ def test_compute_multilabel_metrics_returns_fmax_bundle():
     assert metrics["recall_at_fmax"] == pytest.approx(1.0)
 
 
-def test_compute_multiclass_metrics_returns_accuracy_macro_precision_and_recall():
+def test_compute_multiclass_metrics_returns_full_multiclass_metric_bundle():
     metrics = compute_multiclass_metrics(
         y_true=[0, 1, 2, 2],
         logits=[
@@ -56,3 +56,5 @@ def test_compute_multiclass_metrics_returns_accuracy_macro_precision_and_recall(
     assert metrics["accuracy"] == pytest.approx(0.75)
     assert metrics["macro_precision"] == pytest.approx(5.0 / 6.0)
     assert metrics["macro_recall"] == pytest.approx(5.0 / 6.0)
+    assert metrics["macro_f1"] == pytest.approx(7.0 / 9.0)
+    assert metrics["mcc"] == pytest.approx(0.7, rel=1e-6)

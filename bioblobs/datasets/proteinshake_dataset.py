@@ -544,8 +544,15 @@ def get_dataset(cfg):
         structures, num_classes = load_prepared_structures(cfg)
         return finalize_task_datasets(cfg, structures, num_classes)
 
+    if dataset_name == "venusx_site_fragment":
+        from .venusx_dataset import load_prepared_structures as load_venusx_structures
+
+        structures, num_classes = load_venusx_structures(cfg)
+        return finalize_task_datasets(cfg, structures, num_classes)
+
     raise ValueError(
-        f"Unknown dataset: {dataset_name}. Supported datasets: 'ec', 'go', 'pfam'."
+        "Unknown dataset: "
+        f"{dataset_name}. Supported datasets: 'ec', 'go', 'pfam', 'venusx_site_fragment'."
     )
 
 
@@ -558,14 +565,24 @@ def get_partition_cache_path(cfg, split_set: str):
     cache_dir = data_dir / cache_dir_name
     
     # Build filename from config parameters
-    filename = (
-        f"{cfg.datasets.dataset_name}_"
-        f"{cfg.datasets.split}_"
-        f"{cfg.datasets.split_similarity_threshold}_"
-        f"{cfg.datasets.edge_types}_"
-        f"{split_set}_"
-        f"seed{cfg.partitioners.seed}.pt"
-    )
+    if cfg.datasets.dataset_name == "venusx_site_fragment":
+        filename = (
+            f"{cfg.datasets.dataset_name}_"
+            f"{cfg.datasets.target}_"
+            f"{cfg.datasets.split_strategy}_"
+            f"{cfg.datasets.edge_types}_"
+            f"{split_set}_"
+            f"seed{cfg.partitioners.seed}.pt"
+        )
+    else:
+        filename = (
+            f"{cfg.datasets.dataset_name}_"
+            f"{cfg.datasets.split}_"
+            f"{cfg.datasets.split_similarity_threshold}_"
+            f"{cfg.datasets.edge_types}_"
+            f"{split_set}_"
+            f"seed{cfg.partitioners.seed}.pt"
+        )
     
     return cache_dir / filename
 
