@@ -397,7 +397,12 @@ def load_from_pdb_csv_structure(cfg):
     logger.info(f"Converting EC strings to integer labels for level {ec_level}...")
     for split_name in ["train", "val", "test"]:
         for structure in structures[split_name]:
-            ec_full = structure["target_payload"]
+            ec_full = structure.get("target_payload", structure.get("ec_string"))
+            if ec_full is None:
+                raise KeyError(
+                    "Expected EC structure to contain 'target_payload' or "
+                    f"'ec_string', got keys {sorted(structure.keys())}"
+                )
             ec_parts = ec_full.split(".")
 
             if len(ec_parts) > ec_level - 1:
