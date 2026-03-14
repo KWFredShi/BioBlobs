@@ -172,6 +172,21 @@ class DiffPoolPartitioner(BasePartitioner):
             self.entropy_weight * batch_data.diffpool_entropy_loss
             + self.link_weight * batch_data.diffpool_link_loss
         )
+        batch_data.partitioner_loss = batch_data.diffpool_loss
+        batch_data.partitioner_metrics = {
+            "diffpool_entropy_loss": batch_data.diffpool_entropy_loss,
+            "diffpool_link_loss": batch_data.diffpool_link_loss,
+            "diffpool_avg_clusters": (
+                torch.tensor(
+                    num_clusters_per_graph,
+                    device=batch.device,
+                    dtype=torch.float32,
+                ).mean()
+            ),
+            "diffpool_avg_assignment_confidence": (
+                batch_data.diffpool_avg_assignment_confidence
+            ),
+        }
         batch_data.diffpool_num_clusters_per_graph = torch.tensor(
             num_clusters_per_graph, device=batch.device, dtype=torch.long
         )

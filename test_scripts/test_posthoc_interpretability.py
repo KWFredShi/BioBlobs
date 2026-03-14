@@ -16,7 +16,12 @@ from bioblobs.analysis.blob_viewer import render_blob_html, render_blob_summary_
 from bioblobs.analysis.posthoc_blob_interpretability import build_protein_export
 
 
-def _make_export_payload(tmpdir: Path):
+def _make_export_payload(
+    tmpdir: Path,
+    *,
+    cluster_presence: torch.Tensor | None = None,
+    presence_threshold: float | None = None,
+):
     pdb_path = tmpdir / "protein_a.pdb"
     pdb_path.write_text(
         "\n".join(
@@ -69,6 +74,8 @@ def _make_export_payload(tmpdir: Path):
         label_decoder={0: "label0", 1: "label1"},
         checkpoint_path="/tmp/checkpoint.ckpt",
         config_path="/tmp/config.yaml",
+        cluster_presence=cluster_presence,
+        presence_threshold=presence_threshold,
     )
 
     json_path = tmpdir / "protein_a.json"
@@ -88,8 +95,8 @@ def test_build_protein_export_preserves_all_blobs():
 
         residues = {blob["blob_index"]: blob["residue_numbers"] for blob in export["blobs"]}
         assert residues[0] == [10, 13]
-        assert residues[1] == [11]
-        assert residues[2] == [12]
+        assert residues[1] == [11, 12]
+        assert residues[2] == []
 
 
 def test_render_blob_html_respects_top_k():
@@ -100,12 +107,12 @@ def test_render_blob_html_respects_top_k():
         assert "protein_a" in html_doc
         assert '"rank": 1' in html_doc
         assert '"rank": 2' in html_doc
-        assert '"residue_numbers": [11]' in html_doc
+        assert '"residue_numbers": [11, 12]' in html_doc
         assert '"residue_numbers": [10, 13]' in html_doc
-        assert '"residue_numbers": [12]' not in html_doc
+        assert '"residue_numbers": []' not in html_doc
 
         html_all = render_blob_html(str(json_path), top_k_blobs=None)
-        assert '"residue_numbers": [12]' in html_all
+        assert '"residue_numbers": []' in html_all
 
 
 def test_render_blob_summary_html_respects_top_k():
@@ -119,8 +126,27 @@ def test_render_blob_summary_html_respects_top_k():
         assert ">3</td><td>2</td>" not in summary_html
 
 
+def test_build_protein_export_filters_inactive_blobs_by_presence():
+    with tempfile.TemporaryDirectory() as tmp:
+        export, _ = _make_export_payload(
+            Path(tmp),
+            cluster_presence=torch.tensor([0.9, 0.7, 0.2]),
+            presence_threshold=0.5,
+        )
+
+        assert export["active_blob_indices"] == [0, 1]
+        assert export["ranked_blob_indices"] == [1, 0]
+        assert len(export["blobs"]) == 2
+
+        residues = {blob["blob_index"]: blob["residue_numbers"] for blob in export["blobs"]}
+        assert residues[0] == [10, 13]
+        assert residues[1] == [11, 12]
+        assert export["hard_blob_index_per_valid_residue"] == [0, 1, 1, 0]
+
+
 if __name__ == "__main__":
     test_build_protein_export_preserves_all_blobs()
     test_render_blob_html_respects_top_k()
     test_render_blob_summary_html_respects_top_k()
+    test_build_protein_export_filters_inactive_blobs_by_presence()
     print("Post-hoc interpretability tests passed.")

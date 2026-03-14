@@ -73,15 +73,44 @@ class PoolingOp:
             #   - Separate pooling then concatenate
             cluster_features = batch_data.cluster_features
             cluster_batch = batch_data.cluster_batch
-            
-            if self.pooling_type == "mean":
-                graph_features = scatter_mean(cluster_features, cluster_batch, dim=0)
-            elif self.pooling_type == "max":
-                graph_features = scatter_max(cluster_features, cluster_batch, dim=0)[0]
-            elif self.pooling_type == "sum":
-                graph_features = scatter_sum(cluster_features, cluster_batch, dim=0)
+            cluster_presence = getattr(batch_data, 'cluster_presence', None)
+            presence_threshold = getattr(
+                batch_data, 'cluster_presence_threshold', 0.5
+            )
+
+            if cluster_presence is None:
+                if self.pooling_type == "mean":
+                    graph_features = scatter_mean(cluster_features, cluster_batch, dim=0)
+                elif self.pooling_type == "max":
+                    graph_features = scatter_max(cluster_features, cluster_batch, dim=0)[0]
+                elif self.pooling_type == "sum":
+                    graph_features = scatter_sum(cluster_features, cluster_batch, dim=0)
+                else:
+                    graph_features = scatter_mean(cluster_features, cluster_batch, dim=0)
             else:
-                graph_features = scatter_mean(cluster_features, cluster_batch, dim=0)
+                weights = cluster_presence.to(cluster_features.dtype).clamp_min(0.0)
+                weighted_features = cluster_features * weights.unsqueeze(-1)
+                if self.pooling_type == "mean":
+                    numer = scatter_sum(weighted_features, cluster_batch, dim=0)
+                    denom = scatter_sum(weights, cluster_batch, dim=0).clamp_min(1e-8)
+                    graph_features = numer / denom.unsqueeze(-1)
+                elif self.pooling_type == "max":
+                    active_mask = weights > float(presence_threshold)
+                    masked = cluster_features.clone()
+                    if masked.is_floating_point():
+                        masked[~active_mask] = float("-inf")
+                    pooled = scatter_max(masked, cluster_batch, dim=0)[0]
+                    if pooled.is_floating_point():
+                        pooled = pooled.nan_to_num(
+                            nan=0.0, posinf=0.0, neginf=0.0
+                        )
+                    graph_features = pooled
+                elif self.pooling_type == "sum":
+                    graph_features = scatter_sum(weighted_features, cluster_batch, dim=0)
+                else:
+                    numer = scatter_sum(weighted_features, cluster_batch, dim=0)
+                    denom = scatter_sum(weights, cluster_batch, dim=0).clamp_min(1e-8)
+                    graph_features = numer / denom.unsqueeze(-1)
         else:
             # Standard node-level pooling
             node_features = batch_data.node_features
@@ -179,6 +208,33 @@ class PartitionerOp:
                 'cluster_batch': batch_data.cluster_batch,
                 'num_clusters_per_protein': num_clusters
             }
+            cluster_presence = getattr(batch_data, 'cluster_presence', None)
+            if cluster_presence is not None:
+                threshold = getattr(batch_data, 'cluster_presence_threshold', 0.5)
+                active_counts = [
+                    (
+                        (
+                            cluster_presence[batch_data.cluster_batch == i]
+                            > float(threshold)
+                        ).sum().item()
+                    )
+                    for i in range(batch_size)
+                ]
+                partitioner_info['cluster_presence'] = cluster_presence
+                partitioner_info['cluster_presence_threshold'] = threshold
+                partitioner_info['num_active_clusters_per_protein'] = active_counts
+            if hasattr(batch_data, 'cluster_presence_per_graph'):
+                partitioner_info['cluster_presence_per_graph'] = (
+                    batch_data.cluster_presence_per_graph
+                )
+            if hasattr(batch_data, 'seed_indices_per_graph'):
+                partitioner_info['seed_indices_per_graph'] = (
+                    batch_data.seed_indices_per_graph
+                )
+            if hasattr(batch_data, 'seed_scores_per_graph'):
+                partitioner_info['seed_scores_per_graph'] = (
+                    batch_data.seed_scores_per_graph
+                )
             if (
                 hasattr(batch_data, 'partitioner_interpretability')
                 and batch_data.partitioner_interpretability is not None
@@ -186,10 +242,14 @@ class PartitionerOp:
                 partitioner_info.update(batch_data.partitioner_interpretability)
             extra['partitioner_info'] = partitioner_info
 
-        if hasattr(batch_data, 'diffpool_loss'):
+        if hasattr(batch_data, 'partitioner_loss'):
+            extra['partitioner_loss'] = batch_data.partitioner_loss
+        elif hasattr(batch_data, 'diffpool_loss'):
             extra['partitioner_loss'] = batch_data.diffpool_loss
 
-        if hasattr(batch_data, 'diffpool_entropy_loss'):
+        if hasattr(batch_data, 'partitioner_metrics'):
+            extra['partitioner_metrics'] = batch_data.partitioner_metrics
+        elif hasattr(batch_data, 'diffpool_entropy_loss'):
             extra['partitioner_metrics'] = {
                 'diffpool_entropy_loss': batch_data.diffpool_entropy_loss,
                 'diffpool_link_loss': batch_data.diffpool_link_loss,

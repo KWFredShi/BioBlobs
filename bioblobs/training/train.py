@@ -174,6 +174,17 @@ class BioBlobsLightningModule(pl.LightningModule):
         self._log_partitioner_metrics("train", extra, batch_size=batch_size)
         return loss
 
+    def on_train_epoch_start(self) -> None:
+        if not self.has_partitioner:
+            return
+
+        partitioner = getattr(self.model, "partitioner", None)
+        if partitioner is None:
+            return
+
+        if hasattr(partitioner, "set_epoch"):
+            partitioner.set_epoch(self.current_epoch)
+
     def validation_step(self, batch, batch_idx):
         logits, extra = self(batch)
         labels = _prepare_labels(

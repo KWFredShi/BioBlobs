@@ -316,6 +316,19 @@ class MILDecoder(nn.Module):
             extra['cluster_mask'] = mask
             extra['instance_logits'] = instance_logits
             extra['instance_probabilities'] = instance_probabilities
+            cluster_presence = getattr(batch_data, "cluster_presence", None)
+            if cluster_presence is not None:
+                padded_presence, _ = self._prepare_mil_batch(
+                    cluster_presence.unsqueeze(-1),
+                    cluster_batch,
+                    self.max_clusters,
+                )
+                padded_presence = padded_presence.squeeze(-1)
+                extra['cluster_presence'] = padded_presence
+                threshold = getattr(batch_data, "cluster_presence_threshold", 0.5)
+                extra['num_active_clusters_per_protein'] = (
+                    (padded_presence > float(threshold)).sum(dim=-1)
+                )
             # Also store cluster counts per protein for analysis
             batch_size = cluster_batch.max().item() + 1
             num_clusters = torch.tensor(

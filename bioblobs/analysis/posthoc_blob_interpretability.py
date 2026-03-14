@@ -221,6 +221,8 @@ def build_protein_export(
     label_decoder: Dict[int, str],
     checkpoint_path: str,
     config_path: str,
+    cluster_presence: Optional[torch.Tensor] = None,
+    presence_threshold: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Build the exported JSON payload for a single protein.
@@ -229,6 +231,8 @@ def build_protein_export(
     assignment_matrix = assignment_matrix.detach().cpu()
     attention_weights = attention_weights.detach().cpu()
     cluster_mask = cluster_mask.detach().cpu()
+    if cluster_presence is not None:
+        cluster_presence = cluster_presence.detach().cpu()
     instance_logits = instance_logits.detach().cpu()
     instance_probabilities = instance_probabilities.detach().cpu()
     bag_logits = bag_logits.detach().cpu()
@@ -242,17 +246,26 @@ def build_protein_export(
             f"{valid_node_local_indices.numel()} != assignment rows {assignment_matrix.shape[0]}"
         )
 
-    valid_blob_mask = cluster_mask.bool()
-    valid_blob_count = int(valid_blob_mask.sum().item())
-    if valid_blob_count != assignment_matrix.shape[1]:
+    if cluster_mask.numel() != assignment_matrix.shape[1]:
         raise ValueError(
-            f"{protein_id}: valid blob count {valid_blob_count} != "
+            f"{protein_id}: cluster mask width {cluster_mask.numel()} != "
+            f"assignment columns {assignment_matrix.shape[1]}"
+        )
+    if cluster_presence is not None and cluster_presence.numel() != assignment_matrix.shape[1]:
+        raise ValueError(
+            f"{protein_id}: cluster presence width {cluster_presence.numel()} != "
             f"assignment columns {assignment_matrix.shape[1]}"
         )
 
+    active_blob_mask = cluster_mask.bool()
+    if cluster_presence is not None and presence_threshold is not None:
+        active_blob_mask = active_blob_mask & (cluster_presence >= float(presence_threshold))
+    active_blob_indices = active_blob_mask.nonzero(as_tuple=True)[0]
+    active_blob_count = int(active_blob_indices.numel())
+
     ranked_values, ranked_indices = rank_blob_importance(
         attention_weights.unsqueeze(0),
-        cluster_mask.unsqueeze(0),
+        active_blob_mask.unsqueeze(0),
         top_k=None,
     )
     ranked_indices = ranked_indices[0]
@@ -263,14 +276,28 @@ def build_protein_export(
     rank_map = {
         int(blob_idx): rank + 1 for rank, blob_idx in enumerate(ranked_indices.tolist())
     }
-    if len(rank_map) != valid_blob_count:
+    if len(rank_map) != active_blob_count:
         raise ValueError(f"{protein_id}: blob ranks are not unique")
 
-    hard_blob_index_per_valid_residue = (
-        assignment_matrix.argmax(dim=-1).long()
-        if assignment_matrix.shape[0] > 0
-        else torch.empty((0,), dtype=torch.long)
-    )
+    if assignment_matrix.shape[0] > 0 and active_blob_count > 0:
+        weighted_assignments = assignment_matrix[:, active_blob_indices]
+        weighted_assignments = weighted_assignments * attention_weights[
+            active_blob_indices
+        ].unsqueeze(0)
+        best_local_idx = weighted_assignments.argmax(dim=-1)
+        best_scores = weighted_assignments.gather(
+            1, best_local_idx.unsqueeze(-1)
+        ).squeeze(-1)
+        hard_blob_index_per_valid_residue = active_blob_indices[best_local_idx]
+        hard_blob_index_per_valid_residue = torch.where(
+            best_scores > 0,
+            hard_blob_index_per_valid_residue,
+            torch.full_like(hard_blob_index_per_valid_residue, -1),
+        )
+    else:
+        hard_blob_index_per_valid_residue = torch.full(
+            (assignment_matrix.shape[0],), -1, dtype=torch.long
+        )
 
     valid_residue_mask = [False] * len(residue_numbers)
     for residue_index in valid_node_local_indices.tolist():
@@ -278,7 +305,7 @@ def build_protein_export(
             valid_residue_mask[residue_index] = True
 
     blob_records = []
-    for blob_index in range(valid_blob_count):
+    for blob_index in active_blob_indices.tolist():
         if blob_index not in rank_map:
             raise ValueError(f"{protein_id}: blob_index {blob_index} missing rank")
 
@@ -299,13 +326,13 @@ def build_protein_export(
             }
         )
 
-    if len(blob_records) != valid_blob_count:
+    if len(blob_records) != active_blob_count:
         raise ValueError(
-            f"{protein_id}: blob record count {len(blob_records)} != valid blob count {valid_blob_count}"
+            f"{protein_id}: blob record count {len(blob_records)} != active blob count {active_blob_count}"
         )
 
     sorted_ranks = sorted(blob["rank"] for blob in blob_records)
-    expected_ranks = list(range(1, valid_blob_count + 1))
+    expected_ranks = list(range(1, active_blob_count + 1))
     if sorted_ranks != expected_ranks:
         raise ValueError(f"{protein_id}: blob ranks are not a contiguous 1..K sequence")
 
@@ -319,6 +346,7 @@ def build_protein_export(
         "pdb_path": pdb_path,
         "assignment_type": assignment_type,
         "ranked_blob_indices": ranked_indices.tolist(),
+        "active_blob_indices": active_blob_indices.tolist(),
         "prediction": {
             "pred_label_index": int(pred_label_index),
             "pred_label_text": decode_label(pred_label_index, label_decoder),
@@ -338,6 +366,10 @@ def build_protein_export(
         "soft_assignments": (
             assignment_matrix.tolist() if assignment_type == "soft" else None
         ),
+        "cluster_presence": (
+            cluster_presence.tolist() if cluster_presence is not None else None
+        ),
+        "presence_threshold": presence_threshold,
         "assignment_matrix": assignment_matrix.tolist(),
         "hard_blob_index_per_valid_residue": hard_blob_index_per_valid_residue.tolist(),
         "blobs": blob_records,
@@ -414,6 +446,8 @@ def _export_loader(
         cluster_feature_offsets = partitioner_info["cluster_feature_offsets"].detach().cpu()
         valid_node_indices = partitioner_info["valid_node_local_indices_per_graph"]
         assignment_matrices = partitioner_info["assignment_matrices_per_graph"]
+        cluster_presence_per_graph = partitioner_info.get("cluster_presence_per_graph")
+        presence_threshold = partitioner_info.get("presence_threshold")
 
         protein_names = _normalize_batch_names(batch)
         resnum_lists = _normalize_batch_resnums(batch)
@@ -438,6 +472,12 @@ def _export_loader(
                     assignment_type=assignment_type,
                     attention_weights=attention_weights[protein_idx, :k_g],
                     cluster_mask=cluster_mask[protein_idx, :k_g],
+                    cluster_presence=(
+                        cluster_presence_per_graph[protein_idx]
+                        if cluster_presence_per_graph is not None
+                        else None
+                    ),
+                    presence_threshold=presence_threshold,
                     instance_logits=instance_logits[protein_idx, :k_g],
                     instance_probabilities=instance_probabilities[protein_idx, :k_g],
                     bag_logits=logits[protein_idx],
@@ -632,6 +672,8 @@ def export_single_protein_interpretability(
     cluster_feature_offsets = partitioner_info["cluster_feature_offsets"].detach().cpu()
     valid_node_indices = partitioner_info["valid_node_local_indices_per_graph"]
     assignment_matrices = partitioner_info["assignment_matrices_per_graph"]
+    cluster_presence_per_graph = partitioner_info.get("cluster_presence_per_graph")
+    presence_threshold = partitioner_info.get("presence_threshold")
 
     k_g = _validate_global_mapping_invariants(
         0, num_clusters_per_graph, cluster_feature_offsets, assignment_matrices[0]
@@ -647,6 +689,12 @@ def export_single_protein_interpretability(
         assignment_type=assignment_type,
         attention_weights=attention_weights[0, :k_g],
         cluster_mask=cluster_mask[0, :k_g],
+        cluster_presence=(
+            cluster_presence_per_graph[0]
+            if cluster_presence_per_graph is not None
+            else None
+        ),
+        presence_threshold=presence_threshold,
         instance_logits=instance_logits[0, :k_g],
         instance_probabilities=instance_probabilities[0, :k_g],
         bag_logits=logits[0],

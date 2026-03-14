@@ -26,7 +26,8 @@
       v               v
 +----------+   +------------------+
 |  Pooling |   |   Partitioner    |
-| mean/max |   | Louvain/DiffPool |
+| mean/max |   | BioBlobs /       |
+|          |   | DiffPool/Louvain |
 +----------+   +------------------+
       |               |  blobs  K x D
       |               v
@@ -145,7 +146,7 @@ The seed-eval command exports the selected best config to `outputs/best_configs/
 
 For the full EC baseline matrix, including `structure`, `gearnet`, `gearnet_edge`, `esm2_static`, and the ESM2 cache warmup workflow, use [baselines_exp.md](baselines_exp.md).
 
-### Partitioner + Multiple Instance Learning Training 
+### Partitioner + Multiple Instance Learning Training
 
 Use the MIL configuration to train/test on EC with:
 
@@ -155,7 +156,7 @@ python run_bioblobs_mil.py
 
 This uses `conf/config_mil.yaml`, which enables:
 - `encoders=gvp`
-- `partitioners=louvain`
+- `partitioners=diffpool`
 - `decoders=mil`
 - `codebooks=none`
 
@@ -174,9 +175,85 @@ python run_bioblobs_mil.py \
 Notes:
 - The script runs both training and test (`fit` then `test`) in one command.
 - The MIL entrypoint uses the same shared runner as the baseline entrypoint, including task-aware checkpoint monitoring and metric summaries.
-- Louvain partitions are loaded/generated automatically and cached under `datasets.data_dir/louvain_partition_cache`.
 - MIL decoder returns attention weights (`return_attention=true`) for blob-level interpretability.
 - Enable W&B with `wandb.use_wandb=true`.
+
+### BioBlobs Partitioner Experiments
+
+To run the new proposal-style BioBlobs partitioner, override `partitioners=bioblobs`
+on the MIL entrypoint:
+
+```bash
+python run_bioblobs_mil.py \
+  partitioners=bioblobs \
+  datasets.test_mode=false \
+  training.epochs=100 \
+  training.batch_size=128 \
+  training.num_workers=8 \
+  wandb.job_name=bioblobs_gvp_ec
+```
+
+Useful BioBlobs partitioner overrides:
+
+```bash
+python run_bioblobs_mil.py \
+  partitioners=bioblobs \
+  partitioners.max_clusters=8 \
+  partitioners.locality_radius=12.0 \
+  partitioners.distance_bias_weight=0.5 \
+  partitioners.membership_l1_weight=1e-4 \
+  partitioners.presence_l1_weight=1e-4 \
+  partitioners.presence_threshold=0.5
+```
+
+Switch encoders the same way you do for baseline runs. Examples:
+
+```bash
+# GearNet + BioBlobs
+python run_bioblobs_mil.py \
+  partitioners=bioblobs \
+  encoders=gearnet \
+  datasets.test_mode=false \
+  wandb.job_name=bioblobs_gearnet_ec
+
+# GearNet-Edge + BioBlobs
+python run_bioblobs_mil.py \
+  partitioners=bioblobs \
+  encoders=gearnet_edge \
+  datasets.test_mode=false \
+  wandb.job_name=bioblobs_gearnet_edge_ec
+
+# Static ESM2 residue embeddings + BioBlobs
+python run_bioblobs_mil.py \
+  partitioners=bioblobs \
+  encoders=esm2_static \
+  datasets.test_mode=false \
+  wandb.job_name=bioblobs_esm2_ec
+```
+
+Notes:
+- `partitioners=bioblobs` uses the config in `conf/partitioners/bioblobs.yaml`.
+- The BioBlobs partitioner is MIL-first: it emits a fixed blob proposal budget and
+  the MIL decoder decides which blobs matter.
+- The partitioner exposes `cluster_presence`, `seed_indices`, and soft
+  residue-to-blob assignments for interpretability export.
+- For post-hoc exports, inactive blobs are filtered by `presence_threshold`, then
+  residues are assigned with `attention_weight * membership`.
+
+### Encoder Compatibility for BioBlobs Partitioner
+
+The current BioBlobs partitioner is encoder-agnostic across the encoders already
+supported in this repo: `gvp`, `gearnet`, `gearnet_edge`, and `esm2_static`.
+
+The compatibility contract is:
+- the encoder must leave `batch_data.node_features` for the partitioner
+- the featurizer / batch object must preserve CA coordinates in `batch_data.x`
+- `batch_data.batch` must be present
+- `batch_data.mask` is optional and will be used when available
+
+So it is not encoder-agnostic in the fully abstract sense of "works with any
+encoder automatically". It is agnostic to encoder internals, but it is still
+coordinate-dependent because locality is computed from `batch_data.x`.
 
 ## Development
 

@@ -47,6 +47,31 @@ Encoders process protein graph data and produce node-level feature representatio
   - Respects SE(3) equivariance
   - Required features: `['node_s', 'node_v', 'edge_index', 'edge_s', 'edge_v', 'batch']`
   - Configurable via `conf/encoders/gvp.yaml`
+- **GearNetEncoder / GearNetEdgeEncoder**: Relation-aware message passing baselines
+  - Produce `node_features` for downstream partitioners/decoders
+  - `GearNetEdgeEncoder` also consumes coordinates during encoding
+  - Configurable via `conf/encoders/gearnet.yaml` and `conf/encoders/gearnet_edge.yaml`
+- **PrecomputedNodeFeatureEncoder (`esm2_static`)**: Pass-through encoder for cached residue embeddings
+  - Expects `node_features` to be pre-attached by the dataset featurizer
+  - Configurable via `conf/encoders/esm2_static.yaml`
+
+### Partitioners
+
+Partitioners consume encoder outputs and emit flat cluster/blob tensors:
+
+- `cluster_features: [total_clusters, D]`
+- `cluster_batch: [total_clusters]`
+
+**Available Partitioners:**
+- **BioBlobsPartitioner**: Proposal-style local blob generator for MIL
+  - Required features: `['node_features', 'batch', 'x']`
+  - Optional feature: `mask`
+  - Uses CA coordinates in `x` to build local residue candidates
+  - Exposes `cluster_presence`, `seed_indices`, and soft assignment matrices for interpretability
+- **DiffPoolPartitioner**: Learned soft clustering using graph topology
+  - Required features: `['node_features', 'batch', 'edge_index']`
+- **LouvainPartitioner**: Precomputed hard partition pooling
+  - Required features: `['node_features', 'batch']` plus `partition` when available
 
 ### Decoders
 
