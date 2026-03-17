@@ -157,7 +157,7 @@ def stitch_windows(
 
 def get_esm2_cache_root(cfg) -> Path:
     """Resolve the base cache directory for static ESM2 embeddings."""
-    dataset_name = cfg.datasets.dataset_name
+    dataset_name = cfg.datasets.get("dataset_name", "ec")
 
     if dataset_name == "ec":
         prepared_root = Path(cfg.datasets.data_dir) / "ec_proteinshake"

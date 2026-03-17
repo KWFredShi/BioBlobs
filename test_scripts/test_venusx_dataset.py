@@ -359,7 +359,7 @@ def test_get_dataset_exposes_venusx_metadata_and_labels(
     assert sample.y.item() == 0
     assert torch.equal(sample.residue_target.cpu(), torch.tensor([1.0, 0.0, 1.0, 0.0]))
 
-    loader = create_dataloader(train_ds, batch_size=2, num_workers=0, shuffle=False)
+    loader = create_dataloader(train_ds, batch_size=2, num_workers=1, shuffle=False)
     batch = next(iter(loader))
     assert list(batch.name) == ["UID1__IPR1", "UID1__IPR2"]
     assert list(batch.protein_uid) == ["UID1", "UID1"]

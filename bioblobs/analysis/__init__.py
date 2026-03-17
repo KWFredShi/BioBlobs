@@ -6,7 +6,9 @@ from .blob_viewer import (
     render_blob_summary_html,
     render_blob_view,
     render_interpretability_browser_html,
+    render_mcsa_browser_html,
 )
+from .mcsa_browser import build_mcsa_browser, fetch_mcsa_data
 from .clustering_analysis import (
     collect_dataset_clustering_stats,
     plot_clustering_histograms,
@@ -31,6 +33,9 @@ __all__ = [
     'render_blob_summary_html',
     'render_blob_view',
     'render_interpretability_browser_html',
+    'render_mcsa_browser_html',
+    'build_mcsa_browser',
+    'fetch_mcsa_data',
     'build_interpretability_browser_bundle',
     'build_protein_export',
     'export_dataset_interpretability',

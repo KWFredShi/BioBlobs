@@ -1,4 +1,4 @@
-"""Run fixed-seed baseline evaluations from the best W&B sweep config."""
+"""Run fixed-seed experiment evaluations from the best W&B sweep config."""
 
 from __future__ import annotations
 
@@ -9,9 +9,13 @@ import wandb
 from loguru import logger
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
+from bioblobs.experiments import (
+    monitor_mode_from_cfg,
+    monitor_summary_key_from_cfg,
+    test_primary_metric_key_from_cfg,
+)
 from bioblobs.training.baseline_runner import (
     clone_config,
-    derive_experiment_id,
     merge_dotlist_overrides,
     run_baseline_experiment,
 )
@@ -26,14 +30,14 @@ from bioblobs.training.seed_eval import (
 from bioblobs.training.sweep_utils import (
     build_best_config_export_dir,
     export_best_run_bundle,
-    resolve_best_sweep_run,
     resolved_config_from_run,
+    select_best_sweep_run,
 )
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run 1-3 fixed-seed baseline evaluations from the best sweep config.",
+        description="Run 1-3 fixed-seed experiment evaluations from the best sweep config.",
     )
     parser.add_argument(
         "--sweep-id",
@@ -80,14 +84,32 @@ def main() -> None:
     seeds = fixed_seed_list(args.num_runs)
 
     api = wandb.Api()
-    best_run = resolve_best_sweep_run(api, args.sweep_id)
+    sweep = api.sweep(args.sweep_id)
+    runs = list(getattr(sweep, "runs", []))
+    if not runs:
+        raise ValueError(f"Sweep {args.sweep_id!r} has no runs.")
+
+    reference_run = next(
+        (run for run in runs if resolved_config_from_run(run)),
+        None,
+    )
+    if reference_run is None:
+        raise ValueError("No sweep runs contained a resolved config payload.")
+
+    reference_cfg = OmegaConf.create(resolved_config_from_run(reference_run))
+    best_metric_key = monitor_summary_key_from_cfg(reference_cfg)
+    best_run = select_best_sweep_run(
+        runs,
+        primary_metric=best_metric_key,
+        secondary_metric="best_val_loss",
+        primary_mode=monitor_mode_from_cfg(reference_cfg),
+    )
     resolved_cfg = OmegaConf.create(resolved_config_from_run(best_run))
     resolved_cfg = merge_dotlist_overrides(resolved_cfg, args.overrides)
 
-    experiment_id = derive_experiment_id(resolved_cfg)
     export_dir = build_best_config_export_dir(
-        Path("outputs") / "best_configs",
-        experiment_id,
+        Path("outputs"),
+        resolved_cfg,
         args.sweep_id,
     )
     export_paths = export_best_run_bundle(best_run, export_dir)
@@ -100,7 +122,9 @@ def main() -> None:
     base_cfg.wandb.tags = _merge_seed_tags(base_cfg.wandb.get("tags"), args.sweep_id)
     base_cfg.wandb.job_name = "seed_eval"
 
-    output_dir = seed_eval_output_dir(Path("outputs") / "seed_runs", experiment_id, args.sweep_id)
+    best_metric_key = monitor_summary_key_from_cfg(base_cfg)
+    test_metric_key = test_primary_metric_key_from_cfg(base_cfg)
+    output_dir = seed_eval_output_dir(Path("outputs"), base_cfg, args.sweep_id)
     per_seed_results: list[dict[str, object]] = []
 
     logger.info("Selected best run: {}", getattr(best_run, "name", getattr(best_run, "id", "unknown")))
@@ -119,7 +143,11 @@ def main() -> None:
         if wandb.run is not None:
             wandb.finish()
 
-    aggregate = aggregate_seed_metrics(per_seed_results)
+    aggregate = aggregate_seed_metrics(
+        per_seed_results,
+        best_metric_key=best_metric_key,
+        test_metric_key=test_metric_key,
+    )
     summary_payload = {
         "source_sweep_id": args.sweep_id,
         "selected_best_run_id": getattr(best_run, "id", None),
@@ -130,6 +158,7 @@ def main() -> None:
         "best_hyperparameters": {
             "training": _resolved_section(base_cfg, "training"),
             "encoders": _resolved_section(base_cfg, "encoders"),
+            "partitioners": _resolved_section(base_cfg, "partitioners"),
             "decoders": _resolved_section(base_cfg, "decoders"),
         },
         "aggregate": aggregate,
@@ -138,9 +167,11 @@ def main() -> None:
                 "seed": result["seed"],
                 "output_dir": result["output_dir"],
                 "best_checkpoint_path": result["best_checkpoint_path"],
-                "best_val_acc": result["best_val_acc"],
+                "best_val_metric_name": result["best_val_metric_name"],
+                "best_val_metric": result["best_val_metric"],
                 "best_val_loss": result["best_val_loss"],
-                "test_acc": result["test_acc"],
+                "test_primary_metric_name": result["test_primary_metric_name"],
+                "test_primary_metric": result["test_primary_metric"],
                 "test_loss": result["test_loss"],
             }
             for result in per_seed_results
@@ -150,9 +181,10 @@ def main() -> None:
     write_seed_summary_json(output_dir, summary_payload)
     write_seed_summary_csv(output_dir, per_seed_results, aggregate)
     logger.info(
-        "Seed evaluation complete. Test acc mean {:.4f} +/- {:.4f}",
-        aggregate["test_acc_mean"],
-        aggregate["test_acc_std"],
+        "Seed evaluation complete. {} mean {:.4f} +/- {:.4f}",
+        aggregate["test_primary_metric_name"],
+        aggregate["test_primary_metric_mean"],
+        aggregate["test_primary_metric_std"],
     )
 
 

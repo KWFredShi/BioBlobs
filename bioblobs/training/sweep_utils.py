@@ -8,7 +8,8 @@ from typing import Any, Mapping
 
 from omegaconf import OmegaConf
 
-from .baseline_runner import ensure_output_dir, sanitize_path_component, save_json
+from bioblobs.experiments import build_best_output_dir, sanitize_path_component
+from .baseline_runner import ensure_output_dir, save_json
 
 
 def _summary_get(run: Any, key: str) -> Any:
@@ -92,6 +93,7 @@ def select_best_sweep_run(
     *,
     primary_metric: str = "best_val_acc",
     secondary_metric: str = "best_val_loss",
+    primary_mode: str = "max",
 ) -> Any:
     """Select the best finished W&B run using validation metrics and a timestamp tie-breaker."""
     candidates: list[Any] = []
@@ -106,12 +108,17 @@ def select_best_sweep_run(
     if not candidates:
         raise ValueError("No finished sweep runs with the required validation metric were found.")
 
+    primary_factor = 1.0 if primary_mode == "max" else -1.0
+    secondary_factor = -1.0
+
     def sort_key(run: Any) -> tuple[float, float, datetime]:
         primary_value = _metric_as_float(_summary_get(run, primary_metric))
         secondary_value = _metric_as_float(_summary_get(run, secondary_metric))
         return (
-            primary_value if primary_value is not None else float("-inf"),
-            -(secondary_value if secondary_value is not None else float("inf")),
+            primary_factor
+            * (primary_value if primary_value is not None else float("-inf")),
+            secondary_factor
+            * (secondary_value if secondary_value is not None else float("inf")),
             _run_updated_at(run),
         )
 
@@ -124,6 +131,7 @@ def resolve_best_sweep_run(
     *,
     primary_metric: str = "best_val_acc",
     secondary_metric: str = "best_val_loss",
+    primary_mode: str = "max",
 ) -> Any:
     """Fetch a W&B sweep and return the best run."""
     sweep = api.sweep(sweep_path)
@@ -134,20 +142,17 @@ def resolve_best_sweep_run(
         runs,
         primary_metric=primary_metric,
         secondary_metric=secondary_metric,
+        primary_mode=primary_mode,
     )
 
 
 def build_best_config_export_dir(
     base_dir: str | Path,
-    experiment_id: str,
+    cfg,
     sweep_id: str,
 ) -> Path:
     """Create the local export directory for a selected sweep run."""
-    return ensure_output_dir(
-        Path(base_dir)
-        / sanitize_path_component(experiment_id)
-        / sanitize_path_component(sweep_id)
-    )
+    return ensure_output_dir(build_best_output_dir(base_dir, cfg, sweep_id=sweep_id))
 
 
 def export_best_run_bundle(
@@ -161,15 +166,27 @@ def export_best_run_bundle(
     metadata_path = output_dir / "best_run_metadata.json"
 
     OmegaConf.save(OmegaConf.create(resolved_cfg), config_path)
+    best_metric_name = None
+    best_metric_value = None
+    resolved_tasks = resolved_cfg.get("tasks") if isinstance(resolved_cfg, dict) else None
+    if isinstance(resolved_tasks, Mapping):
+        monitor_metric = resolved_tasks.get("monitor_metric")
+        if monitor_metric:
+            best_metric_name = f"best_{monitor_metric}"
+            best_metric_value = _metric_as_float(_summary_get(run, best_metric_name))
     save_json(
         {
             "run_id": getattr(run, "id", None),
             "run_name": getattr(run, "name", None),
             "run_path": _run_path(run),
             "state": getattr(run, "state", None),
+            "best_metric_name": best_metric_name,
+            "best_metric_value": best_metric_value,
             "best_val_acc": _metric_as_float(_summary_get(run, "best_val_acc")),
             "best_val_loss": _metric_as_float(_summary_get(run, "best_val_loss")),
+            "best_val_fmax": _metric_as_float(_summary_get(run, "best_val_fmax")),
             "test_acc": _metric_as_float(_summary_get(run, "test_acc")),
+            "test_fmax": _metric_as_float(_summary_get(run, "test_fmax")),
             "test_loss": _metric_as_float(_summary_get(run, "test_loss")),
             "updated_at": _run_updated_at(run).isoformat(),
         },

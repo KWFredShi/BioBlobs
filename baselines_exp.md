@@ -17,7 +17,7 @@ Split sizes already present in `data/ec_proteinshake/`:
 
 ## Important config rules
 
-- Use `run_bioblobs_lightning.py --config-name baseline_example` for single runs.
+- Use `run_bioblobs_lightning.py` for single runs; it now defaults to `baseline_example`.
 - Encoder selection is defined by `encoders=<name>` / `cfg.encoders.name`.
 - `training.num_workers` only controls the PyG dataloaders.
 - PDB parsing / preprocessing workers are controlled separately by `datasets.preprocessing.num_workers`.
@@ -198,10 +198,10 @@ Best-run selection rule used by `run_baseline_seed_runs.py`:
 - tie-break 1: lower `best_val_loss`
 - tie-break 2: later run update time
 
-The selected run is exported to:
+The selected run is exported under the structured baseline tree:
 
-- `outputs/best_configs/<experiment_id>/<sweep_id>/best_config.yaml`
-- `outputs/best_configs/<experiment_id>/<sweep_id>/best_run_metadata.json`
+- `outputs/baselines/<dataset_slug>/<split>/<encoder>/sweep/<sweep_id>/best/best_config.yaml`
+- `outputs/baselines/<dataset_slug>/<split>/<encoder>/sweep/<sweep_id>/best/best_run_metadata.json`
 
 `num_runs` can only be `1`, `2`, or `3`, mapped to:
 
@@ -253,5 +253,5 @@ If you want to stop everything from this project in one shot, inspect `squeue -u
 ## Gaps that currently block or trip runs
 
 - ProteinShake supports `random`, `sequence`, and `structure`, but this repo currently only has local `random` and `structure` split folders under `data/ec_proteinshake/`. Prepare the `sequence` split before launching those runs.
-- If you only set `training.num_workers=0`, preprocessing still uses `datasets.preprocessing.num_workers` from `conf/datasets/ec.yaml` (default `32`). In restricted environments that can fail during `ProcessPoolExecutor` startup; set `datasets.preprocessing.num_workers=1` for debugging or constrained runs.
+- Do not use `training.num_workers=0` in experiment commands. For smoke runs use `training.num_workers=4`; for constrained debugging reduce `datasets.preprocessing.num_workers`, but keep dataloader workers non-zero.
 - The ESM2 warmup step needs access to the configured Hugging Face model weights before the cache can be created the first time.

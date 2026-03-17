@@ -16,6 +16,10 @@ from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
 
 from bioblobs.datasets import create_dataloader, get_dataset
+from bioblobs.experiments import (
+    derive_experiment_id as derive_experiment_id_from_cfg,
+    sanitize_path_component as sanitize_path_component_for_path,
+)
 from bioblobs.utils import set_seed
 from .train import BioBlobsLightningModule
 
@@ -88,16 +92,12 @@ def ensure_output_dir(path: str | Path) -> Path:
 
 def derive_experiment_id(cfg: DictConfig) -> str:
     """Derive a stable experiment slug from the resolved baseline config."""
-    dataset_slug = cfg.datasets.dataset_name
-    if cfg.datasets.dataset_name == "go":
-        dataset_slug = f"{dataset_slug}_{cfg.datasets.get('go_branch', 'molecular_function')}"
-    return f"{dataset_slug}_{cfg.datasets.split}_{cfg.encoders.name}"
+    return derive_experiment_id_from_cfg(cfg)
 
 
 def sanitize_path_component(value: str) -> str:
     """Make a value safe to use as a single path component."""
-    sanitized = value.strip().replace("\\", "__").replace("/", "__").replace(":", "_")
-    return sanitized or "default"
+    return sanitize_path_component_for_path(value)
 
 
 def save_resolved_config(cfg: DictConfig, output_dir: str | Path) -> Path:
@@ -122,7 +122,10 @@ def build_run_name(cfg: DictConfig) -> str:
         dataset_name = f"{dataset_name}_{cfg.datasets.get('go_branch', 'molecular_function')}"
     split_name = cfg.datasets.split
     encoder_name = cfg.encoders.name
+    partitioner_name = cfg.get("partitioners", {}).get("name", "none")
     job_name = cfg.get("wandb", {}).get("job_name", "baseline")
+    if cfg.get("partitioners", {}).get("enabled", False):
+        return f"{job_name}_{dataset_name}_{split_name}_{encoder_name}_{partitioner_name}"
     return f"{job_name}_{dataset_name}_{split_name}_{encoder_name}"
 
 
@@ -407,6 +410,7 @@ def run_baseline_experiment(
         "trainable_params": trainable_params,
         "resolved_config": config_to_container(cfg, resolve=True),
     }
+    result[f"best_{monitor_metric}"] = best_metric_tracker.best_val_metric
     result.update(scalar_test_metrics)
 
     _update_wandb_run_metadata(wandb_logger, result)

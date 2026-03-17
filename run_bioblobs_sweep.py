@@ -8,12 +8,11 @@ from pathlib import Path
 import wandb
 from loguru import logger
 
+from bioblobs.experiments import build_trial_output_dir, experiment_family_from_cfg
 from bioblobs.training.baseline_runner import (
     apply_parameter_updates,
     build_run_name,
     compose_config,
-    derive_experiment_id,
-    ensure_output_dir,
     run_baseline_experiment,
     sanitize_path_component,
 )
@@ -56,14 +55,24 @@ def main() -> None:
     cfg = compose_config(args.config_name, overrides=args.compose_overrides)
     cfg = apply_parameter_updates(cfg, sweep_parameters)
     cfg.wandb.use_wandb = True
-    cfg.wandb.job_name = "baseline_sweep"
-    cfg.wandb.job_type = "sweep_train"
+    family = experiment_family_from_cfg(cfg)
+    cfg.wandb.job_name = "baseline_sweep" if family == "baselines" else "mil_tune"
+    cfg.wandb.job_type = "sweep_train" if family == "baselines" else "mil_tune"
 
     wandb.run.name = build_run_name(cfg)
 
     run_id = sanitize_path_component(getattr(wandb.run, "id", wandb.run.name))
-    experiment_id = derive_experiment_id(cfg)
-    output_dir = ensure_output_dir(Path("outputs") / "sweeps" / experiment_id / run_id)
+    raw_sweep_id = getattr(wandb.run, "sweep_id", None)
+    if raw_sweep_id is None:
+        raw_sweep = getattr(wandb.run, "sweep", None)
+        raw_sweep_id = getattr(raw_sweep, "id", None)
+    sweep_id = sanitize_path_component(raw_sweep_id or "active")
+    output_dir = build_trial_output_dir(
+        Path("outputs"),
+        cfg,
+        sweep_id=sweep_id,
+        run_id=run_id,
+    )
 
     logger.info("Sweep parameters: {}", sweep_parameters)
     if args.compose_overrides:

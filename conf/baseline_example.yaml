@@ -23,7 +23,7 @@ hydra:
   job:
     chdir: false
   run:
-    dir: ./outputs/${wandb.job_name}/${now:%Y-%m-%d_%H-%M-%S}
+    dir: ./outputs/_hydra/${now:%Y-%m-%d_%H-%M-%S}
   output_subdir: null
 
 # Baseline path uses graph-level pooling after encoder

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import hydra
-from hydra.core.hydra_config import HydraConfig
 from loguru import logger
 from omegaconf import DictConfig
 
+from bioblobs.experiments import build_single_run_output_dir
 from bioblobs.training.baseline_runner import run_baseline_experiment
 
 
@@ -17,8 +17,7 @@ def main(cfg: DictConfig) -> None:
     logger.info("BioBlobs MIL Training")
     print("=" * 70)
 
-    hydra_cfg = HydraConfig.get()
-    output_dir = hydra_cfg.runtime.output_dir
+    output_dir = build_single_run_output_dir("outputs", cfg)
     run_baseline_experiment(cfg, output_dir)
 
 

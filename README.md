@@ -83,14 +83,13 @@ To run the baseline setting (encoder + decoder only), use `conf/baseline_example
 First baseline run for testing and downloading dataset:
 
 ```bash
-python run_bioblobs_lightning.py --config-name baseline_example
+python run_bioblobs_lightning.py
 ```
 
 Baseline run with explicit overrides:
 
 ```bash
 python run_bioblobs_lightning.py \
-  --config-name baseline_example \
   training.epochs=100 \
   training.batch_size=128 \
   training.num_workers=8 \
@@ -102,6 +101,7 @@ Notes:
 - `baseline_example.yaml` also overrides dataset defaults to `datasets.test_mode=false` and `datasets.edge_types=eps_8`.
 - Enable W&B explicitly with `wandb.use_wandb=true` (default is `false`).
 - The runner now saves `resolved_config.yaml`, `metrics_summary.json`, and tests from the best validation checkpoint rather than the last epoch weights.
+- Single runs now write into the structured `outputs/baselines/...` tree.
 - Supported ProteinShake task combos:
   - EC / Pfam: `tasks=multi-class`
   - GO: `datasets=go tasks=multi-label datasets.go_branch=<molecular_function|biological_process|cellular_component>`
@@ -142,9 +142,10 @@ Fixed-seed mapping:
 - `--num-runs 2` -> seeds `0,1`
 - `--num-runs 3` -> seeds `0,1,2`
 
-The seed-eval command exports the selected best config to `outputs/best_configs/...` and writes aggregate summaries to `outputs/seed_runs/...` with test `mean +- std`.
+The seed-eval command now writes promoted configs and summaries under the structured experiment tree in `outputs/baselines/...` or `outputs/mil/...`, depending on the active config.
 
 For the full EC baseline matrix, including `structure`, `gearnet`, `gearnet_edge`, `esm2_static`, and the ESM2 cache warmup workflow, use [baselines_exp.md](baselines_exp.md).
+For the current non-EC ProteinShake rollout on `pfam` and GO, use [docs/proteinshake_experiment_workflows.md](docs/proteinshake_experiment_workflows.md).
 
 ### Partitioner + Multiple Instance Learning Training
 
@@ -177,6 +178,7 @@ Notes:
 - The MIL entrypoint uses the same shared runner as the baseline entrypoint, including task-aware checkpoint monitoring and metric summaries.
 - MIL decoder returns attention weights (`return_attention=true`) for blob-level interpretability.
 - Enable W&B with `wandb.use_wandb=true`.
+- Single runs now write into the structured `outputs/mil/...` tree.
 
 ### BioBlobs Partitioner Experiments
 
@@ -254,6 +256,47 @@ The compatibility contract is:
 So it is not encoder-agnostic in the fully abstract sense of "works with any
 encoder automatically". It is agnostic to encoder internals, but it is still
 coordinate-dependent because locality is computed from `batch_data.x`.
+
+### M-CSA Catalytic Site Browser
+
+The M-CSA browser fetches all entries from the [Mechanism and Catalytic Site Atlas](https://www.ebi.ac.uk/thornton-srv/m-csa/), downloads the corresponding PDB structures from RCSB, and builds a static HTML viewer where you can browse enzyme entries, inspect 3D structures, and explore manually curated catalytic residues highlighted in the viewer.
+
+**Build the browser (test run — 20 entries):**
+
+```bash
+python run_mcsa_browser.py \
+  --output-dir outputs/mcsa_browser \
+  --cache outputs/mcsa_browser/mcsa_cache.json \
+  --max-entries 20
+```
+
+**Build the full browser (~998 entries, takes a few minutes for PDB downloads):**
+
+```bash
+python run_mcsa_browser.py \
+  --output-dir outputs/mcsa_browser \
+  --cache outputs/mcsa_browser/mcsa_cache.json
+```
+
+**Serve and open:**
+
+```bash
+python -m http.server 8000 --directory outputs/mcsa_browser/browser
+# Then open http://localhost:8000
+```
+
+**CLI arguments:**
+
+| Argument | Default | Description |
+|---|---|---|
+| `--output-dir` | *(required)* | Output directory; browser files go into `<output-dir>/browser/` |
+| `--cache` | `None` | Path to cache downloaded M-CSA JSON (skips API fetch on re-runs); keep it inside `--output-dir` or omit to skip caching |
+| `--max-entries` | `None` | Limit entries processed (useful for quick tests) |
+
+Notes:
+- PDB files are downloaded into `<output-dir>/browser/assets/pdb/` and served alongside the HTML — no internet required once built.
+- The `--cache` file stores the parsed M-CSA entry+residue data. On re-runs it is loaded immediately, making rebuilds (e.g. after HTML changes) near-instant.
+- The viewer shows the full protein structure by default, with catalytic residues highlighted in yellow.
 
 ## Development
 

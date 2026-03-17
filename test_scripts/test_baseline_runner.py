@@ -31,7 +31,7 @@ def _minimal_cfg():
             "training": {
                 "seed": 0,
                 "batch_size": 2,
-                "num_workers": 0,
+                "num_workers": 1,
                 "epochs": 1,
                 "use_cosine_schedule": False,
             },
@@ -217,6 +217,7 @@ def test_run_baseline_experiment_uses_task_monitor_for_multilabel_go(
 
     assert result["best_val_metric_name"] == "val_fmax"
     assert result["best_val_metric"] == pytest.approx(0.61)
+    assert result["best_val_fmax"] == pytest.approx(0.61)
     assert result["best_val_acc"] is None
     assert result["test_primary_metric_name"] == "fmax"
     assert result["test_primary_metric"] == pytest.approx(0.59)
@@ -243,12 +244,12 @@ def test_run_bioblobs_mil_delegates_to_shared_runner(
         ),
     )
     monkeypatch.setattr(
-        run_bioblobs_mil.HydraConfig,
-        "get",
-        staticmethod(lambda: SimpleNamespace(runtime=SimpleNamespace(output_dir=str(tmp_path)))),
+        run_bioblobs_mil,
+        "build_single_run_output_dir",
+        lambda base_dir, passed_cfg: tmp_path,
     )
 
     run_bioblobs_mil.main.__wrapped__(cfg)
 
     assert captured["cfg"] is cfg
-    assert captured["output_dir"] == str(tmp_path)
+    assert captured["output_dir"] == tmp_path

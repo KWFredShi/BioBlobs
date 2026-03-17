@@ -9,7 +9,7 @@ from .proteinshake.adapter import load_prepared_structures
 from .task_dataset import TaskDataset
 
 
-def create_dataloader(dataset, batch_size=128, num_workers=0, shuffle=True):
+def create_dataloader(dataset, batch_size=128, num_workers=1, shuffle=True):
     logger.info(
         f"Creating dataloader with batch_size={batch_size}, num_workers={num_workers}, shuffle={shuffle}"
     )
@@ -564,6 +564,7 @@ def get_dataset(cfg):
 def get_partition_cache_path(cfg, split_set: str):
     """Generate cache file path for partitions from config."""
     from pathlib import Path
+    from bioblobs.experiments import dataset_slug_from_cfg
     
     data_dir = Path(cfg.datasets.data_dir)
     cache_dir_name = cfg.partitioners.cache.cache_dir
@@ -581,7 +582,7 @@ def get_partition_cache_path(cfg, split_set: str):
         )
     else:
         filename = (
-            f"{cfg.datasets.dataset_name}_"
+            f"{dataset_slug_from_cfg(cfg)}_"
             f"{cfg.datasets.split}_"
             f"{cfg.datasets.split_similarity_threshold}_"
             f"{cfg.datasets.edge_types}_"

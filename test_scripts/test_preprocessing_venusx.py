@@ -78,7 +78,7 @@ def test_venusx_preprocessing(cfg: DictConfig):
     loader = create_dataloader(
         train_ds,
         batch_size=min(4, len(train_ds)),
-        num_workers=0,
+        num_workers=1,
         shuffle=False,
     )
     batch = next(iter(loader))

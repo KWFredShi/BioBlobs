@@ -110,7 +110,7 @@ def test_go_preprocessing(cfg: DictConfig):
     print("  ✓ Feature shapes match GVP expectations")
 
     print("\n[6/6] Testing DataLoader...")
-    loader = create_dataloader(train_ds, batch_size=min(4, len(train_ds)), num_workers=0, shuffle=False)
+    loader = create_dataloader(train_ds, batch_size=min(4, len(train_ds)), num_workers=1, shuffle=False)
     batch = next(iter(loader))
     labels = batch.y.view(batch.num_graphs, num_classes)
     assert labels.shape == (batch.num_graphs, num_classes)

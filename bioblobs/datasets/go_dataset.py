@@ -40,7 +40,7 @@ def _rbf(D, D_min=0.0, D_max=20.0, D_count=16, device="cpu"):
     return RBF
 
 
-def create_dataloader(dataset, batch_size=128, num_workers=0, shuffle=True):
+def create_dataloader(dataset, batch_size=128, num_workers=1, shuffle=True):
     return DataLoader(
         dataset,
         num_workers=num_workers,

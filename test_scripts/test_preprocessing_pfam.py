@@ -98,7 +98,7 @@ def test_pfam_preprocessing(cfg: DictConfig):
     print("  ✓ Feature shapes match GVP expectations")
 
     print("\n[6/6] Testing DataLoader...")
-    loader = create_dataloader(train_ds, batch_size=min(4, len(train_ds)), num_workers=0, shuffle=False)
+    loader = create_dataloader(train_ds, batch_size=min(4, len(train_ds)), num_workers=1, shuffle=False)
     batch = next(iter(loader))
     assert batch.y.ndim == 1
     assert batch.y.dtype == torch.long
