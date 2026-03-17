@@ -286,3 +286,645 @@ def render_blob_html(
         output_path.write_text(html_doc)
 
     return html_doc
+
+
+def render_interpretability_browser_html(
+    manifest_url: str = "./manifest.json",
+    default_top_k_blobs: int = 5,
+) -> str:
+    """Render the standalone EC ProteinShake interpretability browser shell."""
+    if default_top_k_blobs <= 0:
+        raise ValueError("default_top_k_blobs must be positive")
+
+    viewer_colors = json.dumps(_BLOB_COLORS)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EC ProteinShake Interpretability Browser</title>
+  <script src="https://cdn.jsdelivr.net/npm/3dmol@2.5.3/build/3Dmol-min.js"></script>
+  <style>
+    :root {{
+      --sand: #f3efe6;
+      --paper: #fffdf8;
+      --ink: #17313b;
+      --muted: #5e6d73;
+      --line: #d8d1c2;
+      --accent: #2f6c7c;
+      --accent-soft: #d7e8ed;
+      --warm: #b95c50;
+      --shadow: 0 16px 36px rgba(17, 31, 38, 0.10);
+    }}
+    * {{
+      box-sizing: border-box;
+    }}
+    body {{
+      margin: 0;
+      font-family: "Helvetica Neue", Arial, sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at top left, rgba(191, 216, 224, 0.55), transparent 32%),
+        linear-gradient(180deg, #f7f2e9 0%, var(--sand) 56%, #ede8dd 100%);
+    }}
+    .shell {{
+      min-height: 100vh;
+      padding: 24px;
+    }}
+    .hero {{
+      display: flex;
+      justify-content: space-between;
+      gap: 20px;
+      align-items: end;
+      margin-bottom: 20px;
+    }}
+    .hero h1 {{
+      margin: 0;
+      font-size: clamp(28px, 4vw, 42px);
+      line-height: 0.95;
+      letter-spacing: -0.04em;
+    }}
+    .hero p {{
+      margin: 10px 0 0;
+      color: var(--muted);
+      max-width: 720px;
+    }}
+    .controls {{
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 16px;
+      border: 1px solid rgba(216, 209, 194, 0.85);
+      border-radius: 16px;
+      background: rgba(255, 253, 248, 0.88);
+      box-shadow: var(--shadow);
+    }}
+    .controls label {{
+      font-size: 13px;
+      color: var(--muted);
+    }}
+    select, button {{
+      font: inherit;
+    }}
+    select {{
+      margin-left: 8px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: white;
+      color: var(--ink);
+    }}
+    button {{
+      padding: 10px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: white;
+      color: var(--ink);
+      cursor: pointer;
+    }}
+    button:hover {{
+      border-color: var(--accent);
+      color: var(--accent);
+    }}
+    .layout {{
+      display: grid;
+      grid-template-columns: minmax(280px, 340px) 1fr;
+      gap: 20px;
+      align-items: start;
+    }}
+    .panel {{
+      background: rgba(255, 253, 248, 0.93);
+      border: 1px solid rgba(216, 209, 194, 0.92);
+      border-radius: 18px;
+      box-shadow: var(--shadow);
+    }}
+    .library {{
+      overflow: hidden;
+      position: sticky;
+      top: 24px;
+    }}
+    .panel-head {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 16px 18px 12px;
+      border-bottom: 1px solid rgba(216, 209, 194, 0.75);
+    }}
+    .panel-head h2,
+    .panel-head h3 {{
+      margin: 0;
+      font-size: 16px;
+      letter-spacing: -0.02em;
+    }}
+    .panel-head span {{
+      color: var(--muted);
+      font-size: 13px;
+    }}
+    .protein-list {{
+      max-height: calc(100vh - 180px);
+      overflow: auto;
+      padding: 8px 10px 12px;
+    }}
+    .protein-row {{
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 10px;
+      width: 100%;
+      text-align: left;
+      padding: 14px 12px;
+      margin: 8px 0;
+      border-radius: 14px;
+      border: 1px solid transparent;
+      background: transparent;
+    }}
+    .protein-row strong {{
+      display: block;
+      font-size: 14px;
+      margin-bottom: 4px;
+    }}
+    .protein-row span {{
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.35;
+    }}
+    .protein-row .confidence {{
+      justify-self: end;
+      align-self: start;
+      padding: 6px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 700;
+    }}
+    .protein-row.is-active {{
+      background: linear-gradient(135deg, rgba(47, 108, 124, 0.14), rgba(215, 232, 237, 0.68));
+      border-color: rgba(47, 108, 124, 0.32);
+    }}
+    .workspace {{
+      display: grid;
+      gap: 20px;
+    }}
+    .metadata {{
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      padding: 18px;
+    }}
+    .meta-card {{
+      padding: 16px;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.72);
+      border: 1px solid rgba(216, 209, 194, 0.82);
+    }}
+    .meta-label {{
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-bottom: 8px;
+    }}
+    .meta-value {{
+      display: block;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }}
+    .viewer-grid {{
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(320px, 420px);
+      gap: 20px;
+    }}
+    .viewer-card {{
+      padding: 16px;
+    }}
+    .viewer-stage {{
+      position: relative;
+      overflow: hidden;
+      display: block;
+      width: 100%;
+      height: 660px;
+      border-radius: 16px;
+      border: 1px solid rgba(216, 209, 194, 0.82);
+      background: white;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+    }}
+    .viewer-empty {{
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+      font-size: 15px;
+    }}
+    .sidebar {{
+      display: grid;
+      gap: 20px;
+    }}
+    .blob-card {{
+      padding: 0 0 12px;
+      overflow: hidden;
+    }}
+    .blob-table-wrap {{
+      padding: 0 14px 12px;
+      max-height: 620px;
+      overflow: auto;
+    }}
+    table {{
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }}
+    th, td {{
+      padding: 10px 8px;
+      border-bottom: 1px solid rgba(216, 209, 194, 0.72);
+      text-align: left;
+      vertical-align: top;
+    }}
+    th {{
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      position: sticky;
+      top: 0;
+      background: rgba(255, 253, 248, 0.98);
+    }}
+    .blob-row {{
+      cursor: pointer;
+    }}
+    .blob-row.is-active {{
+      background: rgba(47, 108, 124, 0.10);
+    }}
+    .helper {{
+      padding: 0 18px 16px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+    }}
+    .empty-state {{
+      padding: 28px 20px;
+      color: var(--muted);
+      text-align: center;
+    }}
+    @media (max-width: 1180px) {{
+      .layout,
+      .viewer-grid,
+      .metadata {{
+        grid-template-columns: 1fr;
+      }}
+      .library {{
+        position: static;
+      }}
+      .viewer-stage {{
+        height: 520px;
+      }}
+    }}
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="hero">
+      <div>
+        <h1>EC ProteinShake Interpretability Browser</h1>
+        <p>
+          Browse deterministic train and validation samples, inspect 3D structures,
+          and review blob attention with one active viewer.
+        </p>
+      </div>
+      <div class="controls">
+        <label for="split-select">Split
+          <select id="split-select">
+            <option value="train">Train</option>
+            <option value="val">Validation</option>
+          </select>
+        </label>
+        <button id="reset-blobs" type="button">Show top {int(default_top_k_blobs)}</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside class="panel library">
+        <div class="panel-head">
+          <div>
+            <h2>Sampled Structures</h2>
+            <span id="split-summary">Loading samples...</span>
+          </div>
+        </div>
+        <div id="protein-list" class="protein-list"></div>
+      </aside>
+
+      <section class="workspace">
+        <div class="panel metadata">
+          <div class="meta-card">
+            <span class="meta-label">PDB ID</span>
+            <strong id="meta-protein-id" class="meta-value">Select a structure</strong>
+          </div>
+          <div class="meta-card">
+            <span class="meta-label">Original Label</span>
+            <strong id="meta-true-label" class="meta-value">-</strong>
+          </div>
+          <div class="meta-card">
+            <span class="meta-label">Predicted Label</span>
+            <strong id="meta-pred-label" class="meta-value">-</strong>
+          </div>
+        </div>
+
+        <div class="viewer-grid">
+          <div class="panel viewer-card">
+            <div id="viewer-stage" class="viewer-stage viewer-empty">Select a sampled structure to load the 3D view.</div>
+          </div>
+
+          <div class="sidebar">
+            <div class="panel blob-card">
+              <div class="panel-head">
+                <div>
+                  <h3>Blob Importance</h3>
+                  <span>Click a blob row to isolate it in the viewer.</span>
+                </div>
+              </div>
+              <div class="helper">
+                Default coloring highlights the top {int(default_top_k_blobs)} blobs by attention.
+              </div>
+              <div class="blob-table-wrap">
+                <table id="blob-table">
+                  <thead>
+                    <tr>
+                      <th>Rank</th>
+                      <th>Blob</th>
+                      <th>Attention</th>
+                      <th>Size</th>
+                    </tr>
+                  </thead>
+                  <tbody id="blob-table-body">
+                    <tr><td colspan="4" class="empty-state">Select a structure to inspect its blobs.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const MANIFEST_URL = {json.dumps(manifest_url)};
+    const DEFAULT_TOP_K_BLOBS = {int(default_top_k_blobs)};
+    const VIEWER_COLORS = {viewer_colors};
+
+    let manifest = null;
+    let viewer = null;
+    let currentEntry = null;
+    let currentPdbText = null;
+    let activeSplit = "train";
+    let activeBlobIndex = null;
+
+    const splitSelect = document.getElementById("split-select");
+    const proteinList = document.getElementById("protein-list");
+    const splitSummary = document.getElementById("split-summary");
+    const proteinIdNode = document.getElementById("meta-protein-id");
+    const trueLabelNode = document.getElementById("meta-true-label");
+    const predLabelNode = document.getElementById("meta-pred-label");
+    const blobTableBody = document.getElementById("blob-table-body");
+    const resetBlobsButton = document.getElementById("reset-blobs");
+    const viewerStage = document.getElementById("viewer-stage");
+
+    function labelText(label) {{
+      if (!label) {{
+        return "-";
+      }}
+      return `${{label.text}} (${{label.index}})`;
+    }}
+
+    function clearViewerState(message) {{
+      currentEntry = null;
+      currentPdbText = null;
+      activeBlobIndex = null;
+      proteinIdNode.textContent = "Select a structure";
+      trueLabelNode.textContent = "-";
+      predLabelNode.textContent = "-";
+      blobTableBody.innerHTML = `<tr><td colspan="4" class="empty-state">${{message}}</td></tr>`;
+      if (viewer) {{
+        viewer.clear();
+        viewer.render();
+      }}
+      viewerStage.classList.add("viewer-empty");
+      viewerStage.textContent = message;
+    }}
+
+    function ensureViewer() {{
+      if (!viewer) {{
+        viewerStage.textContent = "";
+        viewerStage.classList.remove("viewer-empty");
+        viewer = $3Dmol.createViewer(viewerStage, {{ backgroundColor: "white" }});
+        viewer.resize();
+      }}
+    }}
+
+    function colorBlob(blob, paletteIndex) {{
+      const color = VIEWER_COLORS[paletteIndex % VIEWER_COLORS.length];
+      if (!blob.residue_numbers || blob.residue_numbers.length === 0) {{
+        return;
+      }}
+      viewer.setStyle(
+        {{ resi: blob.residue_numbers }},
+        {{
+          cartoon: {{ color }},
+          stick: {{ radius: 0.25, color }},
+        }}
+      );
+    }}
+
+    function applyViewerStyles() {{
+      ensureViewer();
+      viewer.clear();
+      viewer.addModel(currentPdbText, "pdb");
+      viewer.setStyle({{}}, {{ cartoon: {{ color: "lightgray" }} }});
+
+      let selected = [];
+      if (currentEntry) {{
+        if (activeBlobIndex !== null) {{
+          selected = currentEntry.blobs.filter((blob) => blob.blob_index === activeBlobIndex);
+        }} else {{
+          selected = [...currentEntry.blobs]
+            .sort((a, b) => a.rank - b.rank)
+            .slice(0, DEFAULT_TOP_K_BLOBS);
+        }}
+      }}
+
+      const zoomResidues = [];
+      selected.forEach((blob, index) => {{
+        colorBlob(blob, index);
+        if (blob.residue_numbers) {{
+          zoomResidues.push(...blob.residue_numbers);
+        }}
+      }});
+
+      if (zoomResidues.length > 0) {{
+        viewer.zoomTo({{ resi: zoomResidues }});
+      }} else {{
+        viewer.zoomTo();
+      }}
+      viewer.resize();
+      viewer.render();
+    }}
+
+    function renderBlobTable() {{
+      if (!currentEntry) {{
+        return;
+      }}
+      if (!currentEntry.blobs.length) {{
+        blobTableBody.innerHTML = '<tr><td colspan="4" class="empty-state">No blobs available for this protein.</td></tr>';
+        return;
+      }}
+
+      blobTableBody.innerHTML = "";
+      const sortedBlobs = [...currentEntry.blobs].sort((a, b) => a.rank - b.rank);
+      sortedBlobs.forEach((blob) => {{
+        const row = document.createElement("tr");
+        row.className = "blob-row";
+        if (blob.blob_index === activeBlobIndex) {{
+          row.classList.add("is-active");
+        }}
+        row.innerHTML = `
+          <td>${{blob.rank}}</td>
+          <td>${{blob.blob_index}}</td>
+          <td>${{blob.attention.toFixed(4)}}</td>
+          <td>${{blob.size}}</td>
+        `;
+        row.addEventListener("click", () => {{
+          activeBlobIndex = blob.blob_index;
+          renderBlobTable();
+          applyViewerStyles();
+        }});
+        blobTableBody.appendChild(row);
+      }});
+    }}
+
+    async function loadProtein(entry) {{
+      currentEntry = entry;
+      activeBlobIndex = null;
+      proteinIdNode.textContent = entry.protein_id;
+      trueLabelNode.textContent = labelText(entry.true_label);
+      predLabelNode.textContent = labelText(entry.predicted_label);
+
+      const response = await fetch(entry.pdb_url);
+      if (!response.ok) {{
+        throw new Error(`Failed to load PDB asset: ${{entry.pdb_url}}`);
+      }}
+      currentPdbText = await response.text();
+      renderBlobTable();
+      applyViewerStyles();
+      renderProteinList();
+    }}
+
+    function renderProteinList() {{
+      const entries = manifest.splits[activeSplit] || [];
+      splitSummary.textContent = `${{entries.length}} sampled structure${{entries.length === 1 ? "" : "s"}}`;
+      proteinList.innerHTML = "";
+
+      if (!entries.length) {{
+        proteinList.innerHTML = '<div class="empty-state">No sampled structures available for this split.</div>';
+        clearViewerState("No sampled structures available for this split.");
+        return;
+      }}
+
+      entries.forEach((entry) => {{
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "protein-row";
+        if (currentEntry && currentEntry.protein_id === entry.protein_id && currentEntry.split === entry.split) {{
+          button.classList.add("is-active");
+        }}
+        button.innerHTML = `
+          <div>
+            <strong>${{entry.protein_id}}</strong>
+            <span>True: ${{labelText(entry.true_label)}}</span>
+            <span>Pred: ${{labelText(entry.predicted_label)}}</span>
+          </div>
+          <span class="confidence">${{entry.confidence.toFixed(3)}}</span>
+        `;
+        button.addEventListener("click", async () => {{
+          try {{
+            await loadProtein(entry);
+          }} catch (error) {{
+            clearViewerState(error.message);
+          }}
+        }});
+        proteinList.appendChild(button);
+      }});
+    }}
+
+    function syncSplitOptions() {{
+      ["train", "val"].forEach((split) => {{
+        const option = splitSelect.querySelector(`option[value="${{split}}"]`);
+        option.disabled = !(manifest.splits[split] && manifest.splits[split].length);
+      }});
+
+      if (!manifest.splits[activeSplit] || !manifest.splits[activeSplit].length) {{
+        activeSplit = manifest.splits.train && manifest.splits.train.length ? "train" : "val";
+      }}
+      splitSelect.value = activeSplit;
+    }}
+
+    async function bootstrap() {{
+      try {{
+        const response = await fetch(MANIFEST_URL);
+        if (!response.ok) {{
+          throw new Error(`Failed to load manifest: ${{MANIFEST_URL}}`);
+        }}
+        manifest = await response.json();
+        syncSplitOptions();
+        renderProteinList();
+
+        const initialEntries = manifest.splits[activeSplit] || [];
+        if (initialEntries.length) {{
+          await loadProtein(initialEntries[0]);
+        }} else {{
+          clearViewerState("No sampled structures available for this split.");
+        }}
+      }} catch (error) {{
+        clearViewerState(error.message);
+      }}
+    }}
+
+    splitSelect.addEventListener("change", async (event) => {{
+      activeSplit = event.target.value;
+      currentEntry = null;
+      renderProteinList();
+      const entries = manifest.splits[activeSplit] || [];
+      if (entries.length) {{
+        try {{
+          await loadProtein(entries[0]);
+        }} catch (error) {{
+          clearViewerState(error.message);
+        }}
+      }}
+    }});
+
+    resetBlobsButton.addEventListener("click", () => {{
+      if (!currentEntry) {{
+        return;
+      }}
+      activeBlobIndex = null;
+      renderBlobTable();
+      applyViewerStyles();
+    }});
+
+    window.addEventListener("resize", () => {{
+      if (!viewer) {{
+        return;
+      }}
+      viewer.resize();
+      viewer.render();
+    }});
+
+    bootstrap();
+  </script>
+</body>
+</html>
+"""

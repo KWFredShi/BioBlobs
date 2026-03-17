@@ -1,5 +1,5 @@
 """
-Run post-hoc blob interpretability export for MIL-based BioBlobs models.
+Run dataset-level EC ProteinShake post-hoc interpretability export.
 """
 
 import argparse
@@ -7,13 +7,12 @@ import json
 
 from bioblobs.analysis.posthoc_blob_interpretability import (
     export_dataset_interpretability,
-    export_single_protein_interpretability,
 )
 
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Export post-hoc MIL blob interpretability artifacts."
+        description="Export EC ProteinShake MIL interpretability artifacts and browser."
     )
     parser.add_argument(
         "--config",
@@ -26,35 +25,11 @@ def parse_args():
         help="Path to the trained Lightning checkpoint.",
     )
     parser.add_argument(
-        "--mode",
-        choices=["dataset", "single"],
-        required=True,
-        help="Run against dataset splits or a single local PDB.",
-    )
-    parser.add_argument(
         "--splits",
+        choices=["train", "val"],
         nargs="+",
-        default=["train", "test"],
-        help="Dataset splits to export in dataset mode.",
-    )
-    parser.add_argument(
-        "--pdb",
-        help="Path to a local PDB file for single-protein mode.",
-    )
-    parser.add_argument(
-        "--protein-id",
-        help="Optional protein identifier override for single-protein mode.",
-    )
-    parser.add_argument(
-        "--true-label",
-        type=int,
-        help="Optional true label index for single-protein mode.",
-    )
-    parser.add_argument(
-        "--top-k-blobs",
-        type=int,
-        default=5,
-        help="Top-k blobs to visualize in generated HTML figures.",
+        default=["train", "val"],
+        help="EC ProteinShake splits to export.",
     )
     parser.add_argument(
         "--output-dir",
@@ -66,33 +41,32 @@ def parse_args():
         default="auto",
         help="Device for inference: auto, cpu, cuda, or cuda:N.",
     )
+    parser.add_argument(
+        "--browser-sample-size",
+        type=int,
+        default=100,
+        help="Maximum number of structures to sample per split in the browser.",
+    )
+    parser.add_argument(
+        "--browser-sample-seed",
+        type=int,
+        default=0,
+        help="Deterministic random seed used for browser sampling.",
+    )
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
-    if args.mode == "dataset":
-        summary = export_dataset_interpretability(
-            checkpoint_path=args.checkpoint,
-            config_path=args.config,
-            splits=args.splits,
-            output_dir=args.output_dir,
-            device=args.device,
-            top_k_blobs=args.top_k_blobs,
-        )
-    else:
-        if not args.pdb:
-            raise ValueError("--pdb is required when --mode single")
-        summary = export_single_protein_interpretability(
-            checkpoint_path=args.checkpoint,
-            config_path=args.config,
-            pdb_path=args.pdb,
-            output_dir=args.output_dir,
-            protein_id=args.protein_id,
-            true_label=args.true_label,
-            device=args.device,
-            top_k_blobs=args.top_k_blobs,
-        )
+    summary = export_dataset_interpretability(
+        checkpoint_path=args.checkpoint,
+        config_path=args.config,
+        splits=args.splits,
+        output_dir=args.output_dir,
+        device=args.device,
+        browser_sample_size=args.browser_sample_size,
+        browser_sample_seed=args.browser_sample_seed,
+    )
 
     print(json.dumps(summary, indent=2))
 

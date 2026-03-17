@@ -5,8 +5,10 @@ Post-hoc blob interpretability export for MIL-based BioBlobs models.
 from __future__ import annotations
 
 import json
+import random
+import shutil
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 import pandas as pd
 import torch
@@ -25,7 +27,10 @@ from bioblobs.datasets.featurizers import build_featurizer
 from bioblobs.modules.decoders.mil_decoder import rank_blob_importance
 from bioblobs.training import BioBlobsLightningModule
 
-from .blob_viewer import render_blob_html
+from .blob_viewer import render_blob_html, render_interpretability_browser_html
+
+
+SUPPORTED_INTERPRETABILITY_SPLITS = ("train", "val")
 
 
 def load_composed_config(config_path: str):
@@ -48,6 +53,44 @@ def resolve_device(device: str = "auto") -> torch.device:
     if device == "auto":
         return torch.device("cuda" if torch.cuda.is_available() else "cpu")
     return torch.device(device)
+
+
+def validate_ec_interpretability_config(cfg) -> Path:
+    """Validate that post-hoc interpretability runs only on EC ProteinShake."""
+    datasets_cfg = cfg.get("datasets", {})
+    tasks_cfg = cfg.get("tasks", {})
+
+    dataset_name = datasets_cfg.get("dataset_name", "")
+    if dataset_name != "ec":
+        raise ValueError(
+            "Post-hoc interpretability currently supports only the ec_proteinshake dataset."
+        )
+
+    problem_type = tasks_cfg.get("problem_type", "multi_class")
+    if problem_type != "multi_class":
+        raise ValueError(
+            "Post-hoc interpretability currently supports only EC multi-class models."
+        )
+
+    data_dir = datasets_cfg.get("data_dir")
+    if data_dir is None:
+        raise ValueError(
+            "Post-hoc interpretability requires cfg.datasets.data_dir for ec_proteinshake."
+        )
+
+    return Path(data_dir) / "ec_proteinshake"
+
+
+def _validate_requested_splits(splits: Sequence[str]) -> list[str]:
+    normalized = []
+    for split in splits:
+        if split not in SUPPORTED_INTERPRETABILITY_SPLITS:
+            raise ValueError(
+                f"Unsupported split {split!r}; expected only {SUPPORTED_INTERPRETABILITY_SPLITS}"
+            )
+        if split not in normalized:
+            normalized.append(split)
+    return normalized
 
 
 def load_posthoc_model(
@@ -100,13 +143,10 @@ def infer_num_classes_from_checkpoint(checkpoint_path: str) -> int:
 
 def load_label_decoder(cfg) -> Dict[int, str]:
     """Load an integer label -> text label decoder when available."""
-    dataset_name = cfg.datasets.get("dataset_name", "")
-    if dataset_name != "ec":
-        return {}
+    dataset_root = validate_ec_interpretability_config(cfg)
 
     token_map_path = (
-        Path(cfg.datasets.data_dir)
-        / f"{dataset_name}_proteinshake"
+        dataset_root
         / "token_maps.json"
     )
     if not token_map_path.exists():
@@ -129,11 +169,7 @@ def decode_label(label_index: Optional[int], label_decoder: Dict[int, str]) -> O
 
 def infer_dataset_pdb_path(cfg, protein_id: str) -> Path:
     """Infer the local PDB path for a dataset protein."""
-    dataset_root = (
-        Path(cfg.datasets.data_dir)
-        / f"{cfg.datasets.dataset_name}_proteinshake"
-        / "pdb"
-    )
+    dataset_root = validate_ec_interpretability_config(cfg) / "pdb"
     return dataset_root / f"{protein_id}.pdb"
 
 
@@ -397,6 +433,155 @@ def _build_index_row(export: Dict[str, Any], json_path: Path, html_path: Optiona
     }
 
 
+def _sample_browser_rows(
+    rows: Sequence[Dict[str, Any]],
+    *,
+    split: str,
+    sample_size: int,
+    sample_seed: int,
+) -> list[Dict[str, Any]]:
+    if sample_size <= 0:
+        raise ValueError("browser_sample_size must be positive")
+
+    sorted_rows = sorted(rows, key=lambda row: str(row["protein_id"]))
+    if len(sorted_rows) <= sample_size:
+        return sorted_rows
+
+    rng = random.Random(f"{sample_seed}:{split}")
+    sampled = rng.sample(sorted_rows, sample_size)
+    return sorted(sampled, key=lambda row: str(row["protein_id"]))
+
+
+def _build_browser_label(text: Optional[str], index: Optional[int]) -> Dict[str, Any]:
+    return {
+        "text": text,
+        "index": index,
+    }
+
+
+def _build_browser_manifest_entry(
+    export: Dict[str, Any],
+    *,
+    pdb_url: str,
+) -> Dict[str, Any]:
+    prediction = export["prediction"]
+    blobs = sorted(export["blobs"], key=lambda blob: blob["rank"])
+    return {
+        "protein_id": export["protein_id"],
+        "split": export["split"],
+        "confidence": prediction["confidence"],
+        "pdb_url": pdb_url,
+        "true_label": _build_browser_label(
+            prediction["true_label_text"],
+            prediction["true_label_index"],
+        ),
+        "predicted_label": _build_browser_label(
+            prediction["pred_label_text"],
+            prediction["pred_label_index"],
+        ),
+        "blobs": [
+            {
+                "rank": blob["rank"],
+                "blob_index": blob["blob_index"],
+                "attention": blob["attention"],
+                "size": blob["size"],
+                "residue_numbers": blob["residue_numbers"],
+            }
+            for blob in blobs
+        ],
+    }
+
+
+def build_interpretability_browser_bundle(
+    output_dir: str,
+    *,
+    splits: Sequence[str],
+    sample_size: int = 100,
+    sample_seed: int = 0,
+    default_top_k_blobs: int = 5,
+) -> Dict[str, Any]:
+    """Build the static browser bundle from exported per-protein artifacts."""
+    requested_splits = _validate_requested_splits(splits)
+    output_path = Path(output_dir)
+    browser_dir = _ensure_directory(output_path / "browser")
+    pdb_assets_root = _ensure_directory(browser_dir / "assets" / "pdb")
+
+    manifest = {
+        "schema_version": 1,
+        "dataset_name": "ec",
+        "sample_size_per_split": int(sample_size),
+        "sample_seed": int(sample_seed),
+        "default_top_k_blobs": int(default_top_k_blobs),
+        "splits": {split: [] for split in SUPPORTED_INTERPRETABILITY_SPLITS},
+    }
+    sampled_counts = {split: 0 for split in SUPPORTED_INTERPRETABILITY_SPLITS}
+
+    for split in SUPPORTED_INTERPRETABILITY_SPLITS:
+        if split not in requested_splits:
+            continue
+
+        index_path = output_path / split / "index.csv"
+        if not index_path.exists():
+            raise FileNotFoundError(
+                f"Cannot build browser bundle; missing split index {index_path}"
+            )
+
+        rows_df = pd.read_csv(index_path)
+        rows = rows_df.to_dict(orient="records")
+        sampled_rows = _sample_browser_rows(
+            rows,
+            split=split,
+            sample_size=sample_size,
+            sample_seed=sample_seed,
+        )
+
+        split_asset_dir = _ensure_directory(pdb_assets_root / split)
+        entries = []
+        for row in sampled_rows:
+            json_path = Path(row["json_path"])
+            with open(json_path, "r") as handle:
+                export = json.load(handle)
+
+            src_pdb_path = Path(export["pdb_path"])
+            if not src_pdb_path.exists():
+                raise FileNotFoundError(
+                    f"Cannot build browser bundle; missing PDB asset {src_pdb_path}"
+                )
+
+            dst_pdb_path = split_asset_dir / f"{export['protein_id']}.pdb"
+            shutil.copy2(src_pdb_path, dst_pdb_path)
+            pdb_url = dst_pdb_path.relative_to(browser_dir).as_posix()
+            entries.append(
+                _build_browser_manifest_entry(
+                    export,
+                    pdb_url=pdb_url,
+                )
+            )
+
+        manifest["splits"][split] = entries
+        sampled_counts[split] = len(entries)
+
+    manifest_path = browser_dir / "manifest.json"
+    _write_json(manifest, manifest_path)
+
+    index_html = render_interpretability_browser_html(
+        manifest_url="./manifest.json",
+        default_top_k_blobs=default_top_k_blobs,
+    )
+    index_path = browser_dir / "index.html"
+    index_path.write_text(index_html)
+
+    return {
+        "browser_dir": str(browser_dir.resolve()),
+        "index_html": str(index_path.resolve()),
+        "manifest_path": str(manifest_path.resolve()),
+        "sampled_counts": sampled_counts,
+        "local_server_command": (
+            f"python -m http.server 8000 --directory {str(browser_dir.resolve())}"
+        ),
+    }
+
+
 def _run_posthoc_inference(
     model: BioBlobsLightningModule,
     batch,
@@ -538,10 +723,14 @@ def export_dataset_interpretability(
     splits: Sequence[str],
     output_dir: str,
     device: str = "auto",
+    browser_sample_size: int = 100,
+    browser_sample_seed: int = 0,
     top_k_blobs: Optional[int] = 5,
 ) -> Dict[str, Any]:
-    """Export post-hoc interpretability artifacts for dataset splits."""
+    """Export post-hoc interpretability artifacts for EC ProteinShake splits."""
     cfg = load_composed_config(config_path)
+    validate_ec_interpretability_config(cfg)
+    splits = _validate_requested_splits(splits)
     train_dataset, val_dataset, test_dataset, num_classes = get_dataset(cfg)
     model, cfg, device_obj = load_posthoc_model(
         checkpoint_path=checkpoint_path,
@@ -560,10 +749,13 @@ def export_dataset_interpretability(
 
     summary = {
         "mode": "dataset",
+        "dataset_name": "ec",
         "checkpoint_path": str(Path(checkpoint_path).resolve()),
         "config_path": str(Path(config_path).resolve()),
         "device": str(device_obj),
         "top_k_blobs": top_k_blobs,
+        "browser_sample_size": int(browser_sample_size),
+        "browser_sample_seed": int(browser_sample_seed),
         "splits": {},
     }
 
@@ -589,6 +781,13 @@ def export_dataset_interpretability(
             pdb_resolver=lambda protein_id: infer_dataset_pdb_path(cfg, protein_id),
         )
 
+    summary["browser"] = build_interpretability_browser_bundle(
+        str(output_path),
+        splits=splits,
+        sample_size=browser_sample_size,
+        sample_seed=browser_sample_seed,
+        default_top_k_blobs=int(top_k_blobs or 5),
+    )
     _write_json(summary, output_path / "summary.json")
     return summary
 
@@ -640,92 +839,8 @@ def export_single_protein_interpretability(
     device: str = "auto",
     top_k_blobs: Optional[int] = 5,
 ) -> Dict[str, Any]:
-    """Export post-hoc interpretability artifacts for a single local PDB."""
-    cfg, batch, structure = build_single_protein_batch(
-        config_path=config_path,
-        pdb_path=pdb_path,
-        protein_id=protein_id,
-        true_label=true_label,
+    """Single-protein exports are intentionally unsupported in the EC browser flow."""
+    raise ValueError(
+        "Single-protein interpretability is disabled for this iteration. "
+        "Use export_dataset_interpretability() on the ec_proteinshake dataset instead."
     )
-    num_classes = infer_num_classes_from_checkpoint(checkpoint_path)
-    model, cfg, device_obj = load_posthoc_model(
-        checkpoint_path=checkpoint_path,
-        config_path=config_path,
-        num_classes=num_classes,
-        device=device,
-    )
-
-    label_decoder = load_label_decoder(cfg)
-    output_path = _ensure_directory(Path(output_dir))
-    split_dir = _ensure_directory(output_path / "single")
-    proteins_dir = _ensure_directory(split_dir / "proteins")
-    figures_dir = _ensure_directory(split_dir / "figures")
-
-    logits, probabilities, extra = _run_posthoc_inference(model, batch, device_obj)
-    attention_weights = extra["attention_weights"].detach().cpu()
-    cluster_mask = extra["cluster_mask"].detach().cpu()
-    instance_logits = extra["instance_logits"].detach().cpu()
-    instance_probabilities = extra["instance_probabilities"].detach().cpu()
-    partitioner_info = extra["partitioner_info"]
-    assignment_type = partitioner_info["assignment_type"]
-    num_clusters_per_graph = partitioner_info["num_clusters_per_graph"].detach().cpu()
-    cluster_feature_offsets = partitioner_info["cluster_feature_offsets"].detach().cpu()
-    valid_node_indices = partitioner_info["valid_node_local_indices_per_graph"]
-    assignment_matrices = partitioner_info["assignment_matrices_per_graph"]
-    cluster_presence_per_graph = partitioner_info.get("cluster_presence_per_graph")
-    presence_threshold = partitioner_info.get("presence_threshold")
-
-    k_g = _validate_global_mapping_invariants(
-        0, num_clusters_per_graph, cluster_feature_offsets, assignment_matrices[0]
-    )
-    export = build_protein_export(
-        protein_id=structure["name"],
-        input_mode="single",
-        split="single",
-        pdb_path=str(Path(pdb_path).resolve()),
-        residue_numbers=structure["resnum"],
-        valid_node_local_indices=valid_node_indices[0],
-        assignment_matrix=assignment_matrices[0],
-        assignment_type=assignment_type,
-        attention_weights=attention_weights[0, :k_g],
-        cluster_mask=cluster_mask[0, :k_g],
-        cluster_presence=(
-            cluster_presence_per_graph[0]
-            if cluster_presence_per_graph is not None
-            else None
-        ),
-        presence_threshold=presence_threshold,
-        instance_logits=instance_logits[0, :k_g],
-        instance_probabilities=instance_probabilities[0, :k_g],
-        bag_logits=logits[0],
-        bag_probabilities=probabilities[0],
-        pred_label_index=int(torch.argmax(probabilities[0]).item()),
-        true_label_index=int(true_label) if true_label is not None else None,
-        label_decoder=label_decoder,
-        checkpoint_path=str(Path(checkpoint_path).resolve()),
-        config_path=str(Path(config_path).resolve()),
-    )
-
-    json_path = proteins_dir / f"{structure['name']}.json"
-    _write_json(export, json_path)
-    html_path = figures_dir / f"{structure['name']}.html"
-    render_blob_html(
-        str(json_path),
-        output_html=str(html_path),
-        top_k_blobs=top_k_blobs,
-        show_prediction_panel=True,
-        show_blob_scores=True,
-    )
-
-    summary = {
-        "mode": "single",
-        "checkpoint_path": str(Path(checkpoint_path).resolve()),
-        "config_path": str(Path(config_path).resolve()),
-        "device": str(device_obj),
-        "top_k_blobs": top_k_blobs,
-        "protein_id": structure["name"],
-        "json_path": str(json_path),
-        "html_path": str(html_path),
-    }
-    _write_json(summary, output_path / "summary.json")
-    return summary
