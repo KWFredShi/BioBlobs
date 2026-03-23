@@ -47,8 +47,6 @@ def _make_export_payload(
     split: str = "test",
     pred_label_index: int = 1,
     true_label_index: int = 0,
-    cluster_presence: torch.Tensor | None = None,
-    presence_threshold: float | None = None,
 ):
     pdb_path = tmpdir / f"{protein_id}.pdb"
     _write_pdb_file(pdb_path)
@@ -70,7 +68,7 @@ def _make_export_payload(
         ),
         assignment_type="soft",
         attention_weights=torch.tensor([0.3, 0.6, 0.1]),
-        cluster_mask=torch.tensor([True, True, True]),
+        blob_mask=torch.tensor([True, True, True]),
         instance_logits=torch.tensor(
             [
                 [0.9, 0.1],
@@ -92,8 +90,6 @@ def _make_export_payload(
         label_decoder={0: "label0", 1: "label1"},
         checkpoint_path="/tmp/checkpoint.ckpt",
         config_path="/tmp/config.yaml",
-        cluster_presence=cluster_presence,
-        presence_threshold=presence_threshold,
     )
 
     json_path = tmpdir / f"{protein_id}.json"
@@ -176,23 +172,6 @@ def test_render_blob_summary_html_respects_top_k():
         assert ">2</td><td>0</td>" in summary_html
         assert ">3</td><td>2</td>" not in summary_html
 
-
-def test_build_protein_export_filters_inactive_blobs_by_presence():
-    with tempfile.TemporaryDirectory() as tmp:
-        export, _ = _make_export_payload(
-            Path(tmp),
-            cluster_presence=torch.tensor([0.9, 0.7, 0.2]),
-            presence_threshold=0.5,
-        )
-
-        assert export["active_blob_indices"] == [0, 1]
-        assert export["ranked_blob_indices"] == [1, 0]
-        assert len(export["blobs"]) == 2
-
-        residues = {blob["blob_index"]: blob["residue_numbers"] for blob in export["blobs"]}
-        assert residues[0] == [10, 13]
-        assert residues[1] == [11, 12]
-        assert export["hard_blob_index_per_valid_residue"] == [0, 1, 1, 0]
 
 
 def test_validate_ec_interpretability_config_rejects_non_ec():
@@ -311,7 +290,6 @@ if __name__ == "__main__":
     test_build_protein_export_preserves_all_blobs()
     test_render_blob_html_respects_top_k()
     test_render_blob_summary_html_respects_top_k()
-    test_build_protein_export_filters_inactive_blobs_by_presence()
     test_validate_ec_interpretability_config_rejects_non_ec()
     test_export_single_protein_interpretability_is_disabled()
     test_build_browser_bundle_is_deterministic_and_capped()

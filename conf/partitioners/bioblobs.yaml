@@ -1,20 +1,18 @@
-_target_: bioblobs.modules.partitioners.bioblobs.BioBlobsPartitioner
-name: bioblobs
-enabled: true
-requires_precomputed_partitions: false
-pooling: mean
-max_clusters: 8
-seed_hidden_dim: 128
-score_hidden_dim: 64
-locality_radius: 12.0
-distance_bias_weight: 0.5
-seed_tau_init: 1.0
-seed_tau_min: 0.25
-seed_tau_decay: 0.95
-membership_tau_init: 1.0
-membership_tau_min: 0.25
-membership_tau_decay: 0.95
-membership_l1_weight: 1.0e-4
-presence_l1_weight: 1.0e-4
-presence_threshold: 0.5
-emit_interpretability: false
+_target_: bioblobs.modules.partitioners.bioblobs.BioBlobsPartitioner  # Hydra target class
+name: bioblobs                         
+enabled: true                           
+requires_precomputed_partitions: false  
+pooling: mean                           # blob-level aggregation: mean | max | sum
+num_blobs_per_protein: 5               # fixed blob proposal budget K per protein
+seed_hidden_dim: 128                    # hidden units in the residue seed-scoring MLP
+attn_dim: 64                            # projection dimension for seed-query / node-key attention
+seed_radius: 10.0                       # spatial radius (Å) within which residues are blob candidates
+proximity_bias: 0.5                     # weight of the proximity term added to attention scores
+seed_tau_init: 1.0                      # initial Gumbel-softmax temperature for seed selection
+seed_tau_min: 0.25                      # minimum temperature floor for seed annealing
+seed_tau_decay: 0.95                    # per-epoch multiplicative decay for seed temperature
+membership_tau_init: 1.0                # initial sigmoid temperature for soft blob membership
+membership_tau_min: 0.25               # minimum temperature floor for membership annealing
+membership_tau_decay: 0.95             # per-epoch multiplicative decay for membership temperature
+membership_sparsity: 1.0e-4            # L1 weight on soft memberships to encourage sparsity
+emit_interpretability: false           # attach per-graph assignment provenance for interpretability consumers

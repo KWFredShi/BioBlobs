@@ -30,8 +30,8 @@ class LouvainPartitioner(BasePartitioner):
     Example:
         >>> partitioner = LouvainPartitioner(pooling='mean')
         >>> batch_data = partitioner(batch_data)
-        >>> # batch_data.cluster_features.shape = [num_clusters, feature_dim]
-        >>> # batch_data.cluster_batch.shape = [num_clusters]
+        >>> # batch_data.blob_features.shape = [num_blobs, feature_dim]
+        >>> # batch_data.blob_batch.shape = [num_blobs]
     """
     
     def __init__(
@@ -77,8 +77,8 @@ class LouvainPartitioner(BasePartitioner):
         Process:
             1. Check if partition attribute exists, fallback to treating each node as cluster
             2. Create global cluster IDs by offsetting local partition IDs
-            3. Pool node_features → cluster_features using partition
-            4. Store cluster_features and cluster_batch on batch_data
+            3. Pool node_features → blob_features using partition
+            4. Store blob_features and blob_batch on batch_data
         
         Args:
             batch_data: Batch object with:
@@ -87,7 +87,7 @@ class LouvainPartitioner(BasePartitioner):
                 - batch: [num_nodes] - Graph indices
         
         Returns:
-            batch_data: Updated with cluster_features and cluster_batch
+            batch_data: Updated with blob_features and blob_batch
         """
         self._validate_inputs(batch_data)
         self._clear_interpretability_payload(batch_data)
@@ -103,14 +103,14 @@ class LouvainPartitioner(BasePartitioner):
                 "Falling back to node-level features (each node is a cluster)."
             )
             # Treat each node as its own cluster
-            batch_data.cluster_features = node_features
-            batch_data.cluster_batch = batch
+            batch_data.blob_features = node_features
+            batch_data.blob_batch = batch
             if self.emit_interpretability:
-                num_clusters_per_graph = torch.bincount(batch, minlength=batch_size)
+                num_blobs_per_graph = torch.bincount(batch, minlength=batch_size)
                 self._set_interpretability_payload(
                     batch_data=batch_data,
                     assignment_type="hard",
-                    num_clusters_per_graph=num_clusters_per_graph,
+                    num_blobs_per_graph=num_blobs_per_graph,
                     valid_node_local_indices_per_graph=(
                         self._fallback_valid_node_local_indices(batch, batch_size)
                     ),
@@ -130,14 +130,14 @@ class LouvainPartitioner(BasePartitioner):
                 "All partition assignments are -1 in current batch. "
                 "Falling back to node-level features (each node is a cluster)."
             )
-            batch_data.cluster_features = node_features
-            batch_data.cluster_batch = batch
+            batch_data.blob_features = node_features
+            batch_data.blob_batch = batch
             if self.emit_interpretability:
-                num_clusters_per_graph = torch.bincount(batch, minlength=batch_size)
+                num_blobs_per_graph = torch.bincount(batch, minlength=batch_size)
                 self._set_interpretability_payload(
                     batch_data=batch_data,
                     assignment_type="hard",
-                    num_clusters_per_graph=num_clusters_per_graph,
+                    num_blobs_per_graph=num_blobs_per_graph,
                     valid_node_local_indices_per_graph=(
                         self._fallback_valid_node_local_indices(batch, batch_size)
                     ),
@@ -151,51 +151,51 @@ class LouvainPartitioner(BasePartitioner):
         # partition contains LOCAL cluster IDs (0-based per graph)
         # We need to offset them to create unique global cluster IDs across the batch
         
-        # Compute number of clusters per graph
-        num_clusters_per_graph = self._compute_clusters_per_graph(partition, batch)
-        
+        # Compute number of blobs per graph
+        num_blobs_per_graph = self._compute_clusters_per_graph(partition, batch)
+
         # Compute cumulative offsets for each graph
         cluster_offsets = torch.cat([
             torch.tensor([0], device=batch.device, dtype=torch.long),
-            num_clusters_per_graph.cumsum(dim=0)[:-1]
+            num_blobs_per_graph.cumsum(dim=0)[:-1]
         ])
         
         # Map each VALID node to its graph offset and create global cluster IDs
         graph_offsets_per_node = cluster_offsets[batch]
         global_cluster_ids = partition[valid_mask] + graph_offsets_per_node[valid_mask]
 
-        # --- Stage 2: Pool valid nodes to clusters ---
-        num_total_clusters = int(num_clusters_per_graph.sum().item())
-        cluster_features = self._pool(
+        # --- Stage 2: Pool valid nodes to blobs ---
+        num_total_blobs = int(num_blobs_per_graph.sum().item())
+        blob_features = self._pool(
             node_features[valid_mask],
             global_cluster_ids,
             dim=0,
-            dim_size=num_total_clusters,
+            dim_size=num_total_blobs,
         )
-        if cluster_features.is_floating_point():
-            cluster_features = torch.nan_to_num(
-                cluster_features, nan=0.0, posinf=0.0, neginf=0.0
+        if blob_features.is_floating_point():
+            blob_features = torch.nan_to_num(
+                blob_features, nan=0.0, posinf=0.0, neginf=0.0
             )
 
-        # Build cluster -> graph mapping directly from per-graph cluster counts.
-        cluster_batch = torch.arange(
+        # Build blob -> graph mapping directly from per-graph blob counts.
+        blob_batch = torch.arange(
             batch_size, device=batch.device, dtype=torch.long
-        ).repeat_interleave(num_clusters_per_graph)
+        ).repeat_interleave(num_blobs_per_graph)
 
         # Store results on batch_data
-        batch_data.cluster_features = cluster_features
-        batch_data.cluster_batch = cluster_batch
+        batch_data.blob_features = blob_features
+        batch_data.blob_batch = blob_batch
         if self.emit_interpretability:
             self._set_interpretability_payload(
                 batch_data=batch_data,
                 assignment_type="hard",
-                num_clusters_per_graph=num_clusters_per_graph,
+                num_blobs_per_graph=num_blobs_per_graph,
                 valid_node_local_indices_per_graph=(
                     self._valid_node_local_indices_per_graph(partition, batch, batch_size)
                 ),
                 assignment_matrices_per_graph=(
                     self._assignment_matrices_per_graph(
-                        partition, batch, batch_size, num_clusters_per_graph, node_features
+                        partition, batch, batch_size, num_blobs_per_graph, node_features
                     )
                 ),
             )

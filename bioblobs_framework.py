@@ -21,7 +21,7 @@ DEFAULT_MIL_DECODER_CFG = {
     "_target_": MIL_DECODER_TARGET,
     "dropout": 0.1,
     "return_attention": True,
-    "max_clusters": None,
+    "num_blobs_per_protein": None,
 }
 DEFAULT_MLP_DECODER_CFG = {
     "_target_": MLP_DECODER_TARGET,
@@ -186,7 +186,7 @@ class BioBlobsFramework(nn.Module):
                 if self.codebook is not None:
                     pipeline.append(CodebookOp(self.codebook))
                 
-                # Pool cluster features to graph features
+                # Pool blob features to graph features
                 pipeline.append(PoolingOp(self.pooling))
         else:
             # No partitioner: simple pooling → decoder

@@ -17,7 +17,7 @@ from torch_geometric.data import Batch, Data
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from bioblobs_framework import BioBlobsFramework
-from bioblobs.modules.decoders.mil_decoder import MILDecoder
+from bioblobs.modules.decoders.mil_decoder import MILDecoder, BlobSelfAttention
 from bioblobs.modules.decoders.mil_decoder import rank_blob_importance
 from bioblobs.modules.decoders.mlp_decoder import MLPDecoder
 from bioblobs.modules.pipeline_ops import DecoderOp
@@ -34,16 +34,16 @@ def test_mil_decoder_standalone():
     
     # Simulate partitioner output for 3 proteins
     # Protein 0: 5 clusters, Protein 1: 3 clusters, Protein 2: 7 clusters
-    cluster_features = torch.randn(15, 100)
-    cluster_batch = torch.tensor([0,0,0,0,0, 1,1,1, 2,2,2,2,2,2,2])
+    blob_features = torch.randn(15, 100)
+    blob_batch = torch.tensor([0,0,0,0,0, 1,1,1, 2,2,2,2,2,2,2])
     
     # Create batch object
     class Batch:
         pass
     
     batch_data = Batch()
-    batch_data.cluster_features = cluster_features
-    batch_data.cluster_batch = cluster_batch
+    batch_data.blob_features = blob_features
+    batch_data.blob_batch = blob_batch
     
     # Forward pass
     logits, extra = decoder(batch_data)
@@ -51,13 +51,13 @@ def test_mil_decoder_standalone():
     # Check outputs
     assert logits.shape == (3, 3), f"Expected logits shape (3, 3), got {logits.shape}"
     assert 'attention_weights' in extra, "Missing attention_weights in extra"
-    assert 'cluster_mask' in extra, "Missing cluster_mask in extra"
+    assert 'blob_mask' in extra, "Missing cluster_mask in extra"
     assert 'instance_logits' in extra, "Missing instance_logits in extra"
     assert 'instance_probabilities' in extra, "Missing instance_probabilities in extra"
     
     attention = extra['attention_weights']
-    mask = extra['cluster_mask']
-    num_clusters = extra['num_clusters_per_protein']
+    mask = extra['blob_mask']
+    num_clusters = extra['num_blobs_per_protein']
     
     print(f"✓ Logits shape: {logits.shape}")
     print(f"✓ Attention shape: {attention.shape}")
@@ -160,7 +160,7 @@ def test_framework_uses_mlp_without_partitioner():
                 "_target_": "bioblobs.modules.decoders.mil_decoder.MILDecoder",
                 "dropout": 0.1,
                 "return_attention": True,
-                "max_clusters": None,
+                "num_blobs_per_protein": None,
             },
             "pooling": "mean",
         }
@@ -254,14 +254,14 @@ def test_mil_gradient_flow():
     decoder = MILDecoder(input_dim=100, num_classes=3, dropout=0.1)
     
     # Create synthetic data
-    cluster_features = torch.randn(10, 100, requires_grad=True)
-    cluster_batch = torch.tensor([0,0,0, 1,1,1,1, 2,2,2])
+    blob_features = torch.randn(10, 100, requires_grad=True)
+    blob_batch = torch.tensor([0,0,0, 1,1,1,1, 2,2,2])
     
     class Batch:
         pass
     batch_data = Batch()
-    batch_data.cluster_features = cluster_features
-    batch_data.cluster_batch = cluster_batch
+    batch_data.blob_features = blob_features
+    batch_data.blob_batch = blob_batch
     
     # Forward pass
     logits, extra = decoder(batch_data)
@@ -274,8 +274,8 @@ def test_mil_gradient_flow():
     loss.backward()
     
     # Check gradients
-    assert cluster_features.grad is not None, "No gradient on cluster_features"
-    grad_norm = cluster_features.grad.norm().item()
+    assert blob_features.grad is not None, "No gradient on blob_features"
+    grad_norm = blob_features.grad.norm().item()
     print(f"✓ Gradient norm: {grad_norm:.4f}")
     
     # Check all decoder parameters have gradients
@@ -294,14 +294,14 @@ def test_variable_cluster_counts():
     
     # Edge case 1: All proteins have 1 cluster
     print("Testing K=1 for all proteins...")
-    cluster_features = torch.randn(4, 50)
-    cluster_batch = torch.tensor([0, 1, 2, 3])
+    blob_features = torch.randn(4, 50)
+    blob_batch = torch.tensor([0, 1, 2, 3])
     
     class Batch:
         pass
     batch_data = Batch()
-    batch_data.cluster_features = cluster_features
-    batch_data.cluster_batch = cluster_batch
+    batch_data.blob_features = blob_features
+    batch_data.blob_batch = blob_batch
     
     logits, extra = decoder(batch_data)
     attention = extra['attention_weights']
@@ -312,15 +312,15 @@ def test_variable_cluster_counts():
     
     # Edge case 2: Highly variable cluster counts
     print("Testing variable K (1, 5, 2, 10)...")
-    cluster_features = torch.randn(18, 50)
-    cluster_batch = torch.tensor(
+    blob_features = torch.randn(18, 50)
+    blob_batch = torch.tensor(
         [0] + [1]*5 + [2]*2 + [3]*10
     )
-    batch_data.cluster_features = cluster_features
-    batch_data.cluster_batch = cluster_batch
+    batch_data.blob_features = blob_features
+    batch_data.blob_batch = blob_batch
     
     logits, extra = decoder(batch_data)
-    num_clusters = extra['num_clusters_per_protein']
+    num_clusters = extra['num_blobs_per_protein']
     
     assert num_clusters.tolist() == [1, 5, 2, 10], "Cluster count mismatch"
     assert extra['instance_logits'].shape == (4, 10, 2)
@@ -362,7 +362,7 @@ def test_diffpool_to_mil_pipeline():
 
     assert logits.shape == (3, 3), f"Expected logits shape (3, 3), got {logits.shape}"
     assert "attention_weights" in extra, "Missing attention weights from MIL decoder"
-    assert batch_data.cluster_batch.max().item() == 2, "Invalid cluster batch mapping"
+    assert batch_data.blob_batch.max().item() == 2, "Invalid cluster batch mapping"
 
     loss = (
         torch.nn.functional.cross_entropy(logits, torch.tensor([0, 1, 2]))
@@ -376,6 +376,87 @@ def test_diffpool_to_mil_pipeline():
     )
     assert has_grads, "DiffPool parameters did not receive gradients"
     print("✓ DiffPool -> MIL forward/backward pass succeeded\n")
+
+
+def test_blob_self_attention_standalone():
+    """Test BlobSelfAttention output shapes and masking behaviour."""
+    print("=" * 70)
+    print("Test 6: BlobSelfAttention Standalone")
+    print("=" * 70)
+
+    B, K, D = 3, 8, 64
+    module = BlobSelfAttention(dim=D, dropout=0.0)
+    x = torch.randn(B, K, D)
+
+    # All blobs valid
+    mask = torch.ones(B, K, dtype=torch.bool)
+    out, corr = module(x, mask)
+    assert out.shape == (B, K, D), f"Expected out shape {(B, K, D)}, got {out.shape}"
+    assert corr.shape == (B, K, K), f"Expected corr shape {(B, K, K)}, got {corr.shape}"
+    print(f"  ✓ Full-mask shapes: out={tuple(out.shape)}, corr={tuple(corr.shape)}")
+
+    # Partial mask: last 2 blobs invalid per protein
+    mask_partial = torch.ones(B, K, dtype=torch.bool)
+    mask_partial[:, -2:] = False
+    out_p, corr_p = module(x, mask_partial)
+    assert out_p.shape == (B, K, D)
+    assert corr_p.shape == (B, K, K)
+    # Invalid query rows should be zeroed (no context flows out from them)
+    assert corr_p[:, -2:, :].sum().item() == 0.0, "Invalid query rows should be zero"
+    print("  ✓ Invalid query rows correctly zeroed in correlation matrix")
+
+    # Gradient flows back through the module
+    x_grad = x.clone().requires_grad_(True)
+    out_g, _ = module(x_grad, mask)
+    out_g.sum().backward()
+    assert x_grad.grad is not None, "No gradient on input"
+    print("  ✓ Gradients flow through BlobSelfAttention\n")
+
+
+def test_mil_decoder_with_blob_interaction():
+    """Test MILDecoder with use_blob_interaction=True."""
+    print("=" * 70)
+    print("Test 7: MILDecoder with Blob Interaction")
+    print("=" * 70)
+
+    class Batch:
+        pass
+
+    # --- use_blob_interaction=True produces blob_correlation ---
+    decoder = MILDecoder(input_dim=64, num_classes=3, use_blob_interaction=True)
+    blob_features = torch.randn(15, 64, requires_grad=True)
+    blob_batch = torch.tensor([0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2])
+
+    batch_data = Batch()
+    batch_data.blob_features = blob_features
+    batch_data.blob_batch = blob_batch
+
+    logits, extra = decoder(batch_data)
+    assert logits.shape == (3, 3), f"Expected (3, 3), got {logits.shape}"
+    assert 'blob_correlation' in extra, "blob_correlation missing from extra"
+    K = extra['blob_correlation'].shape[1]
+    assert extra['blob_correlation'].shape == (3, K, K), \
+        f"Expected (3, {K}, {K}), got {extra['blob_correlation'].shape}"
+    print(f"  ✓ blob_correlation shape: {tuple(extra['blob_correlation'].shape)}")
+
+    # Gradients flow through blob_interaction parameters
+    loss = torch.nn.functional.cross_entropy(logits, torch.tensor([0, 1, 2]))
+    loss.backward()
+    assert blob_features.grad is not None, "No gradient on blob_features"
+    interaction_params = list(decoder.mil_head.blob_interaction.parameters())
+    assert all(p.grad is not None for p in interaction_params), \
+        "blob_interaction parameters missing gradients"
+    print("  ✓ Gradients flow through blob_interaction parameters")
+
+    # --- use_blob_interaction=False (default) — blob_correlation absent ---
+    decoder_base = MILDecoder(input_dim=64, num_classes=3, use_blob_interaction=False)
+    batch_data2 = Batch()
+    batch_data2.blob_features = torch.randn(15, 64)
+    batch_data2.blob_batch = blob_batch
+    _, extra_base = decoder_base(batch_data2)
+    assert 'blob_correlation' not in extra_base, \
+        "blob_correlation should be absent when use_blob_interaction=False"
+    print("  ✓ blob_correlation absent when use_blob_interaction=False (backward compat)\n")
 
 
 if __name__ == "__main__":
@@ -392,6 +473,8 @@ if __name__ == "__main__":
         test_mil_gradient_flow()
         test_variable_cluster_counts()
         test_diffpool_to_mil_pipeline()
+        test_blob_self_attention_standalone()
+        test_mil_decoder_with_blob_interaction()
         
         print("="*70)
         print("✅ ALL TESTS PASSED!")

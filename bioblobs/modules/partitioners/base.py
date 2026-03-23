@@ -2,7 +2,7 @@
 Base Partitioner Interface
 
 Defines the abstract interface for all partitioner modules in BioBlobs framework.
-Partitioners transform node-level features into cluster-level features.
+Partitioners transform node-level features into blob-level features.
 """
 
 import torch
@@ -16,7 +16,7 @@ class BasePartitioner(nn.Module, ABC):
     Abstract base class for partitioner modules.
     
     Partitioners process batched protein graphs and aggregate node features
-    into cluster-level features. Graph-level pooling is handled separately.
+    into blob-level features. Graph-level pooling is handled separately.
     
     Expected Input (batch_data attributes):
         - node_features: [num_nodes, feature_dim] - Node embeddings from encoder
@@ -28,11 +28,11 @@ class BasePartitioner(nn.Module, ABC):
         - (optional) mask: [num_nodes] - Valid node mask
     
     Expected Output (updated batch_data attributes):
-        - cluster_features: [num_clusters, feature_dim] - Cluster-level representations
-        - cluster_batch: [num_clusters] - Graph assignment for each cluster
-    
+        - blob_features: [num_blobs, feature_dim] - Blob-level representations
+        - blob_batch: [num_blobs] - Graph assignment for each blob
+
     Pipeline Flow:
-        node_features → cluster pooling → cluster_features
+        node_features → blob pooling → blob_features
         (Graph pooling is handled by PoolingOp in the pipeline)
     """
     
@@ -63,7 +63,7 @@ class BasePartitioner(nn.Module, ABC):
                 - batch: [num_nodes] - Graph indices
         
         Returns:
-            batch_data: Updated with cluster_features and cluster_batch attributes
+            batch_data: Updated with blob_features and blob_batch attributes
         
         Raises:
             NotImplementedError: Must be implemented by subclass
@@ -88,36 +88,36 @@ class BasePartitioner(nn.Module, ABC):
         """
         return ['node_features', 'batch']
 
-    def _build_cluster_feature_offsets(
-        self, num_clusters_per_graph: torch.Tensor
+    def _build_blob_feature_offsets(
+        self, num_blobs_per_graph: torch.Tensor
     ) -> torch.Tensor:
         """
-        Build prefix offsets for each graph's cluster slice in cluster_features.
+        Build prefix offsets for each graph's blob slice in blob_features.
 
         Args:
-            num_clusters_per_graph: [batch_size] tensor with cluster counts
+            num_blobs_per_graph: [batch_size] tensor with blob counts
 
         Returns:
             [batch_size + 1] prefix-sum tensor where graph g maps to
-            cluster_features[offsets[g]:offsets[g + 1]]
+            blob_features[offsets[g]:offsets[g + 1]]
         """
-        if num_clusters_per_graph.ndim != 1:
+        if num_blobs_per_graph.ndim != 1:
             raise ValueError(
-                "num_clusters_per_graph must be a 1D tensor for interpretability"
+                "num_blobs_per_graph must be a 1D tensor for interpretability"
             )
 
         prefix = torch.zeros(
             1,
-            device=num_clusters_per_graph.device,
-            dtype=num_clusters_per_graph.dtype,
+            device=num_blobs_per_graph.device,
+            dtype=num_blobs_per_graph.dtype,
         )
-        return torch.cat([prefix, num_clusters_per_graph.cumsum(dim=0)], dim=0)
+        return torch.cat([prefix, num_blobs_per_graph.cumsum(dim=0)], dim=0)
 
     def _set_interpretability_payload(
         self,
         batch_data,
         assignment_type: str,
-        num_clusters_per_graph: torch.Tensor,
+        num_blobs_per_graph: torch.Tensor,
         valid_node_local_indices_per_graph,
         assignment_matrices_per_graph,
     ):
@@ -127,7 +127,7 @@ class BasePartitioner(nn.Module, ABC):
         Args:
             batch_data: Batch object to annotate
             assignment_type: 'soft' or 'hard'
-            num_clusters_per_graph: [batch_size] tensor
+            num_blobs_per_graph: [batch_size] tensor
             valid_node_local_indices_per_graph: List[Tensor[N_valid_g]]
             assignment_matrices_per_graph: List[Tensor[N_valid_g, K_g]]
         """
@@ -146,13 +146,13 @@ class BasePartitioner(nn.Module, ABC):
 
         batch_data.partitioner_interpretability = {
             "assignment_type": assignment_type,
-            "num_clusters_per_graph": num_clusters_per_graph,
+            "num_blobs_per_graph": num_blobs_per_graph,
             "valid_node_local_indices_per_graph": (
                 valid_node_local_indices_per_graph
             ),
             "assignment_matrices_per_graph": assignment_matrices_per_graph,
-            "cluster_feature_offsets": self._build_cluster_feature_offsets(
-                num_clusters_per_graph
+            "blob_feature_offsets": self._build_blob_feature_offsets(
+                num_blobs_per_graph
             ),
         }
 

@@ -35,7 +35,7 @@ class EncoderOp:
 
 
 class PoolingOp:
-    """Pools node/cluster features to graph level."""
+    """Pools node/blob features to graph level."""
     
     def __init__(self, pooling_type='mean'):
         """
@@ -49,68 +49,32 @@ class PoolingOp:
         Execute pooling operation.
         
         Handles two cases:
-        1. If cluster_features exists: integrate with node_features then pool to graph
+        1. If blob_features exists: integrate with node_features then pool to graph
         2. Otherwise: pool node_features directly to graph
         
         Args:
             batch_data: Batch object with:
                 - node_features and batch (always present)
-                - cluster_features and cluster_batch (optional, from partitioner)
+                - blob_features and blob_batch (optional, from partitioner)
             extra: Dict for auxiliary outputs
             
         Returns:
             batch_data: Updated with graph_features
             extra: Unchanged
         """
-        # Check if cluster features are present (from partitioner)
-        if hasattr(batch_data, 'cluster_features') and batch_data.cluster_features is not None:
-            # TODO: Implement integration of node_features and cluster_features
-            # Placeholder: Currently just pool cluster_features to graph_features
-            # Future options:
-            #   - Concatenate node_features and cluster_features
-            #   - Attention-weighted fusion
-            #   - Hierarchical pooling
-            #   - Separate pooling then concatenate
-            cluster_features = batch_data.cluster_features
-            cluster_batch = batch_data.cluster_batch
-            cluster_presence = getattr(batch_data, 'cluster_presence', None)
-            presence_threshold = getattr(
-                batch_data, 'cluster_presence_threshold', 0.5
-            )
+        # Check if blob features are present (from partitioner)
+        if hasattr(batch_data, 'blob_features') and batch_data.blob_features is not None:
+            blob_features = batch_data.blob_features
+            blob_batch = batch_data.blob_batch
 
-            if cluster_presence is None:
-                if self.pooling_type == "mean":
-                    graph_features = scatter_mean(cluster_features, cluster_batch, dim=0)
-                elif self.pooling_type == "max":
-                    graph_features = scatter_max(cluster_features, cluster_batch, dim=0)[0]
-                elif self.pooling_type == "sum":
-                    graph_features = scatter_sum(cluster_features, cluster_batch, dim=0)
-                else:
-                    graph_features = scatter_mean(cluster_features, cluster_batch, dim=0)
+            if self.pooling_type == "mean":
+                graph_features = scatter_mean(blob_features, blob_batch, dim=0)
+            elif self.pooling_type == "max":
+                graph_features = scatter_max(blob_features, blob_batch, dim=0)[0]
+            elif self.pooling_type == "sum":
+                graph_features = scatter_sum(blob_features, blob_batch, dim=0)
             else:
-                weights = cluster_presence.to(cluster_features.dtype).clamp_min(0.0)
-                weighted_features = cluster_features * weights.unsqueeze(-1)
-                if self.pooling_type == "mean":
-                    numer = scatter_sum(weighted_features, cluster_batch, dim=0)
-                    denom = scatter_sum(weights, cluster_batch, dim=0).clamp_min(1e-8)
-                    graph_features = numer / denom.unsqueeze(-1)
-                elif self.pooling_type == "max":
-                    active_mask = weights > float(presence_threshold)
-                    masked = cluster_features.clone()
-                    if masked.is_floating_point():
-                        masked[~active_mask] = float("-inf")
-                    pooled = scatter_max(masked, cluster_batch, dim=0)[0]
-                    if pooled.is_floating_point():
-                        pooled = pooled.nan_to_num(
-                            nan=0.0, posinf=0.0, neginf=0.0
-                        )
-                    graph_features = pooled
-                elif self.pooling_type == "sum":
-                    graph_features = scatter_sum(weighted_features, cluster_batch, dim=0)
-                else:
-                    numer = scatter_sum(weighted_features, cluster_batch, dim=0)
-                    denom = scatter_sum(weights, cluster_batch, dim=0).clamp_min(1e-8)
-                    graph_features = numer / denom.unsqueeze(-1)
+                graph_features = scatter_mean(blob_features, blob_batch, dim=0)
         else:
             # Standard node-level pooling
             node_features = batch_data.node_features
@@ -146,7 +110,7 @@ class DecoderOp:
         
         Args:
             batch_data: Batch object with graph_features (standard)
-                       OR cluster_features + cluster_batch (MIL decoder)
+                       OR blob_features + blob_batch (MIL decoder)
             extra: Dict for auxiliary outputs
             
         Returns:
@@ -154,8 +118,8 @@ class DecoderOp:
             extra: Updated with MIL-specific outputs if applicable
         """
         if self.is_mil:
-            # MIL decoder handles cluster features directly
-            # It expects batch_data.cluster_features and batch_data.cluster_batch
+            # MIL decoder handles blob features directly
+            # It expects batch_data.blob_features and batch_data.blob_batch
             logits, mil_extra = self.decoder(batch_data)
             extra.update(mil_extra)
         else:
@@ -190,42 +154,29 @@ class PartitionerOp:
             extra: Dict for auxiliary outputs
             
         Returns:
-            batch_data: Updated with cluster_features and cluster_batch
+            batch_data: Updated with blob_features and blob_batch
             extra: Updated with partitioner info for MIL decoder
         """
-        # Call partitioner to pool node features → cluster features
+        # Call partitioner to pool node features → blob features
         # Partitioner updates batch_data in-place and returns it
         batch_data = self.partitioner(batch_data)
         
         # Store partitioner info for downstream components (e.g., MIL decoder)
-        if hasattr(batch_data, 'cluster_batch') and batch_data.cluster_batch is not None:
-            batch_size = batch_data.cluster_batch.max().item() + 1
-            num_clusters = [
-                (batch_data.cluster_batch == i).sum().item() 
+        if hasattr(batch_data, 'blob_batch') and batch_data.blob_batch is not None:
+            batch_size = batch_data.blob_batch.max().item() + 1
+            num_blobs = [
+                (batch_data.blob_batch == i).sum().item()
                 for i in range(batch_size)
             ]
             partitioner_info = {
-                'cluster_batch': batch_data.cluster_batch,
-                'num_clusters_per_protein': num_clusters
+                'blob_batch': batch_data.blob_batch,
+                'num_blobs_per_protein': num_blobs
             }
-            cluster_presence = getattr(batch_data, 'cluster_presence', None)
-            if cluster_presence is not None:
-                threshold = getattr(batch_data, 'cluster_presence_threshold', 0.5)
-                active_counts = [
-                    (
-                        (
-                            cluster_presence[batch_data.cluster_batch == i]
-                            > float(threshold)
-                        ).sum().item()
-                    )
-                    for i in range(batch_size)
-                ]
-                partitioner_info['cluster_presence'] = cluster_presence
-                partitioner_info['cluster_presence_threshold'] = threshold
-                partitioner_info['num_active_clusters_per_protein'] = active_counts
-            if hasattr(batch_data, 'cluster_presence_per_graph'):
-                partitioner_info['cluster_presence_per_graph'] = (
-                    batch_data.cluster_presence_per_graph
+            if hasattr(batch_data, 'blob_seed_valid'):
+                partitioner_info['blob_seed_valid'] = batch_data.blob_seed_valid
+            if hasattr(batch_data, 'blob_seed_valid_per_graph'):
+                partitioner_info['blob_seed_valid_per_graph'] = (
+                    batch_data.blob_seed_valid_per_graph
                 )
             if hasattr(batch_data, 'seed_indices_per_graph'):
                 partitioner_info['seed_indices_per_graph'] = (
@@ -279,11 +230,11 @@ class CodebookOp:
         Execute codebook operation.
         
         Args:
-            batch_data: Batch object with cluster_features attribute
+            batch_data: Batch object with blob_features attribute
             extra: Dict for auxiliary outputs
             
         Returns:
-            batch_data: Updated with quantized cluster_features
+            batch_data: Updated with quantized blob_features
             extra: Updated with vq_loss, code_indices, etc.
         """
         # TODO: Implement when codebook is used

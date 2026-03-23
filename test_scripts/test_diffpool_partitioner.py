@@ -65,17 +65,17 @@ def test_diffpool_partitioner_forward():
 
     batch = partitioner(batch)
 
-    assert batch.cluster_features.ndim == 2
-    assert batch.cluster_batch.ndim == 1
-    assert batch.cluster_features.shape[1] == 16
-    assert batch.cluster_batch.min().item() == 0
-    assert batch.cluster_batch.max().item() == 2
+    assert batch.blob_features.ndim == 2
+    assert batch.blob_batch.ndim == 1
+    assert batch.blob_features.shape[1] == 16
+    assert batch.blob_batch.min().item() == 0
+    assert batch.blob_batch.max().item() == 2
     assert torch.isfinite(batch.diffpool_entropy_loss)
     assert torch.isfinite(batch.diffpool_link_loss)
     assert torch.isfinite(batch.diffpool_loss)
-    assert batch.diffpool_num_clusters_per_graph.tolist() == [4, 2, 3]
+    assert batch.diffpool_num_blobs_per_graph.tolist() == [4, 2, 3]
 
-    loss = batch.cluster_features.sum() + batch.diffpool_loss
+    loss = batch.blob_features.sum() + batch.diffpool_loss
     loss.backward()
     assert batch.node_features.grad is not None
 
@@ -102,8 +102,8 @@ def test_diffpool_interpretability_payload():
     payload = batch.partitioner_interpretability
 
     assert payload["assignment_type"] == "soft"
-    assert payload["num_clusters_per_graph"].tolist() == [4, 2, 3]
-    assert payload["cluster_feature_offsets"].tolist() == [0, 4, 6, 9]
+    assert payload["num_blobs_per_graph"].tolist() == [4, 2, 3]
+    assert payload["blob_feature_offsets"].tolist() == [0, 4, 6, 9]
 
     valid_node_indices = payload["valid_node_local_indices_per_graph"]
     assignment_matrices = payload["assignment_matrices_per_graph"]
@@ -118,7 +118,7 @@ def test_diffpool_interpretability_payload():
     for graph_idx, (node_idx, assignment) in enumerate(
         zip(valid_node_indices, assignment_matrices)
     ):
-        expected_clusters = payload["num_clusters_per_graph"][graph_idx].item()
+        expected_clusters = payload["num_blobs_per_graph"][graph_idx].item()
         assert assignment.shape == (node_idx.numel(), expected_clusters)
         if assignment.numel() > 0:
             assert torch.allclose(

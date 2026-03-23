@@ -43,8 +43,8 @@ def test_louvain_interpretability_payload():
     payload = batch.partitioner_interpretability
 
     assert payload["assignment_type"] == "hard"
-    assert payload["num_clusters_per_graph"].tolist() == [2, 1]
-    assert payload["cluster_feature_offsets"].tolist() == [0, 2, 3]
+    assert payload["num_blobs_per_graph"].tolist() == [2, 1]
+    assert payload["blob_feature_offsets"].tolist() == [0, 2, 3]
 
     valid_node_indices = payload["valid_node_local_indices_per_graph"]
     assignment_matrices = payload["assignment_matrices_per_graph"]
@@ -76,10 +76,10 @@ def test_partitioner_op_forwards_interpretability_payload():
     batch, extra = op(batch, {})
     info = extra["partitioner_info"]
 
-    assert info["num_clusters_per_protein"] == [2, 1]
+    assert info["num_blobs_per_protein"] == [2, 1]
     assert info["assignment_type"] == "hard"
-    assert info["num_clusters_per_graph"].tolist() == [2, 1]
-    assert info["cluster_feature_offsets"].tolist() == [0, 2, 3]
+    assert info["num_blobs_per_graph"].tolist() == [2, 1]
+    assert info["blob_feature_offsets"].tolist() == [0, 2, 3]
     assert len(info["assignment_matrices_per_graph"]) == 2
 
 
@@ -92,7 +92,7 @@ def test_partitioner_op_skips_interpretability_when_disabled():
     batch, extra = op(batch, {})
     info = extra["partitioner_info"]
 
-    assert info["num_clusters_per_protein"] == [2, 1]
+    assert info["num_blobs_per_protein"] == [2, 1]
     assert "assignment_type" not in info
     assert "assignment_matrices_per_graph" not in info
     assert "valid_node_local_indices_per_graph" not in info

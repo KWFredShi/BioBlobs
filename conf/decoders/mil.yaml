@@ -15,5 +15,9 @@ dropout: 0.1
 # Return attention weights for interpretability analysis
 return_attention: true
 
-# Maximum number of clusters (null = auto-detect from batch)
-max_clusters: null
+# Number of blobs per protein (null = auto-detect from batch)
+num_blobs_per_protein: null
+
+# Enable inter-blob self-attention before the MIL gate.
+# Each blob attends to all other blobs; exposes blob_correlation [B, K, K] in outputs.
+use_blob_interaction: false

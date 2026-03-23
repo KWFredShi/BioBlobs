@@ -154,7 +154,7 @@ def _make_export(
         ),
         assignment_type="soft",
         attention_weights=attention,
-        cluster_mask=torch.tensor([True, True, True]),
+        blob_mask=torch.tensor([True, True, True]),
         instance_logits=torch.tensor(
             [
                 [0.9, 0.2],

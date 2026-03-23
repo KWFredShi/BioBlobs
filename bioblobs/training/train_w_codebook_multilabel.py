@@ -121,9 +121,9 @@ class MultiStageBioBlobsMultiLabelLightning(MultiStageBioBlobsLightning):
                 h_V, batch.edge_index, h_E, seq, batch.batch
             )
             # For bypass mode, we can't get attention importance scores
-            cluster_importance = None
+            blob_importance = None
         else:
-            logits, assignment_matrix, extra, cluster_importance = self.model(
+            logits, assignment_matrix, extra, blob_importance = self.model(
                 h_V, batch.edge_index, h_E, seq, batch.batch, return_importance=True
             )
 
@@ -146,11 +146,11 @@ class MultiStageBioBlobsMultiLabelLightning(MultiStageBioBlobsLightning):
         self.log("test_vq_loss", vq_loss, on_step=False, on_epoch=True, batch_size=batch_size)
 
         # Log importance statistics if available
-        if cluster_importance is not None:
-            importance_max = cluster_importance.max(dim=1)[0].mean()
-            importance_std = cluster_importance.std(dim=1).mean()
+        if blob_importance is not None:
+            importance_max = blob_importance.max(dim=1)[0].mean()
+            importance_std = blob_importance.std(dim=1).mean()
             importance_entropy = -(
-                cluster_importance * torch.log(cluster_importance + 1e-10)
+                blob_importance * torch.log(blob_importance + 1e-10)
             ).sum(dim=1).mean()
 
             self.log("test_importance_max", importance_max, on_step=False, on_epoch=True, batch_size=batch_size)

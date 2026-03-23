@@ -153,8 +153,8 @@ class DiffPoolPartitioner(BasePartitioner):
             norm = float(max(num_nodes * num_nodes, 1))
             link_losses.append(torch.norm(adjacency - reconstructed, p="fro") / norm)
 
-        batch_data.cluster_features = torch.cat(cluster_features_all, dim=0)
-        batch_data.cluster_batch = torch.cat(cluster_batch_all, dim=0)
+        batch_data.blob_features = torch.cat(cluster_features_all, dim=0)
+        batch_data.blob_batch = torch.cat(cluster_batch_all, dim=0)
 
         if entropy_losses:
             batch_data.diffpool_entropy_loss = torch.stack(entropy_losses).mean()
@@ -193,7 +193,7 @@ class DiffPoolPartitioner(BasePartitioner):
         self._set_interpretability_payload(
             batch_data=batch_data,
             assignment_type="soft",
-            num_clusters_per_graph=batch_data.diffpool_num_clusters_per_graph,
+            num_blobs_per_graph=batch_data.diffpool_num_clusters_per_graph,
             valid_node_local_indices_per_graph=valid_node_local_indices_per_graph,
             assignment_matrices_per_graph=assignment_matrices_per_graph,
         )

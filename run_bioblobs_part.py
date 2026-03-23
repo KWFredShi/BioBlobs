@@ -86,10 +86,10 @@ def main(cfg: DictConfig):
         for i in range(min(3, batch_data.num_graphs)):
             mask = batch_data.batch == i
             graph_partitions = batch_data.partition[mask]
-            unique_clusters = torch.unique(graph_partitions[graph_partitions >= 0])
-            num_clusters = len(unique_clusters)
+            unique_blobs = torch.unique(graph_partitions[graph_partitions >= 0])
+            num_blobs = len(unique_blobs)
             num_nodes = mask.sum().item()
-            logger.info(f"  Graph {i}: {num_nodes} nodes, {num_clusters} clusters")
+            logger.info(f"  Graph {i}: {num_nodes} nodes, {num_blobs} blobs")
     else:
         logger.warning("✗ Partition attribute NOT found in batch_data")
         logger.warning("  Will fall back to single-cluster pooling")
@@ -103,20 +103,20 @@ def main(cfg: DictConfig):
             logits, extra = framework(batch_data)
             logger.success("✓ Forward pass successful!")
             
-            # Check intermediate outputs (cluster features from partitioner)
-            if hasattr(batch_data, 'cluster_features'):
-                logger.success("✓ Cluster features created by partitioner")
-                logger.info("  cluster_features shape: {}", batch_data.cluster_features.shape)
-                logger.info("  cluster_batch shape: {}", batch_data.cluster_batch.shape)
-                
-                # Analyze cluster distribution
-                num_clusters_total = batch_data.cluster_features.shape[0]
+            # Check intermediate outputs (blob features from partitioner)
+            if hasattr(batch_data, 'blob_features'):
+                logger.success("✓ Blob features created by partitioner")
+                logger.info("  blob_features shape: {}", batch_data.blob_features.shape)
+                logger.info("  blob_batch shape: {}", batch_data.blob_batch.shape)
+
+                # Analyze blob distribution
+                num_blobs_total = batch_data.blob_features.shape[0]
                 num_graphs = batch_data.num_graphs
-                avg_clusters_per_graph = num_clusters_total / num_graphs
-                logger.info("  Total clusters in batch: {}", num_clusters_total)
-                logger.info("  Avg clusters per graph: {:.2f}", avg_clusters_per_graph)
+                avg_blobs_per_graph = num_blobs_total / num_graphs
+                logger.info("  Total blobs in batch: {}", num_blobs_total)
+                logger.info("  Avg blobs per graph: {:.2f}", avg_blobs_per_graph)
             else:
-                logger.info("ℹ No cluster features (partitioner disabled or node-level pooling)")
+                logger.info("ℹ No blob features (partitioner disabled or node-level pooling)")
             
             # Print output info
             logger.info("\nOutput shapes:")
@@ -179,31 +179,31 @@ def main(cfg: DictConfig):
     logger.info(f"Testing {num_test_batches} batches...")
     
     batch_sizes = []
-    num_clusters_per_batch = []
-    
+    num_blobs_per_batch = []
+
     with torch.no_grad():
         for i, batch in enumerate(train_loader):
             if i >= num_test_batches:
                 break
-            
+
             try:
                 logits, _ = framework(batch)
                 batch_sizes.append(batch.num_graphs)
-                
-                # Count clusters if partition exists
+
+                # Count blobs if partition exists
                 if hasattr(batch, 'partition'):
-                    unique_clusters = torch.unique(batch.partition[batch.partition >= 0])
-                    num_clusters_per_batch.append(len(unique_clusters))
-                
+                    unique_blobs = torch.unique(batch.partition[batch.partition >= 0])
+                    num_blobs_per_batch.append(len(unique_blobs))
+
                 logger.info(f"  Batch {i+1}: {batch.num_graphs} graphs, logits shape {logits.shape}")
             except Exception as e:
                 logger.error(f"  Batch {i+1} failed: {e}")
-    
-    if num_clusters_per_batch:
-        logger.info("\nCluster statistics across batches:")
-        logger.info("  Avg clusters per batch: {:.2f}", sum(num_clusters_per_batch) / len(num_clusters_per_batch))
-        logger.info("  Min clusters: {}", min(num_clusters_per_batch))
-        logger.info("  Max clusters: {}", max(num_clusters_per_batch))
+
+    if num_blobs_per_batch:
+        logger.info("\nBlob statistics across batches:")
+        logger.info("  Avg blobs per batch: {:.2f}", sum(num_blobs_per_batch) / len(num_blobs_per_batch))
+        logger.info("  Min blobs: {}", min(num_blobs_per_batch))
+        logger.info("  Max blobs: {}", max(num_blobs_per_batch))
 
     print("\n" + "=" * 70)
     logger.success("Test Complete!")

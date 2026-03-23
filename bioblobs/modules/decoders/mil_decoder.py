@@ -2,11 +2,11 @@
 MIL Decoder Module
 
 Implements Multiple Instance Learning (MIL) decoder for protein blob classification.
-Wraps AttentionMILHead to handle variable-length cluster features from partitioner.
+Wraps AttentionMILHead to handle variable-length blob features from partitioner.
 
 This decoder combines pooling + classification in a single module:
-- Pads cluster features to max_clusters
-- Creates attention mask for valid clusters
+- Pads blob features to num_blobs_per_protein
+- Creates attention mask for valid blobs
 - Applies attention-based MIL pooling
 - Returns logits + attention weights
 """
@@ -84,20 +84,63 @@ def rank_blob_importance(
     return importance_values, importance_indices
 
 
+class BlobSelfAttention(nn.Module):
+    """Single-head self-attention across K blob tokens.
+
+    Enriches each blob's representation with context from all other valid blobs
+    before the MIL attention gate fires. The pairwise attention matrix [B, K, K]
+    is returned for downstream interpretability.
+    """
+
+    def __init__(self, dim: int, dropout: float = 0.1):
+        super().__init__()
+        self.scale = dim ** -0.5
+        self.q = nn.Linear(dim, dim, bias=False)
+        self.k = nn.Linear(dim, dim, bias=False)
+        self.v = nn.Linear(dim, dim, bias=False)
+        self.proj = nn.Linear(dim, dim, bias=False)
+        self.norm = nn.LayerNorm(dim)
+        self.dropout = nn.Dropout(dropout)
+
+    def forward(
+        self, x: torch.Tensor, mask: torch.Tensor
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """
+        Args:
+            x:    [B, K, D]  blob feature vectors
+            mask: [B, K]     True = valid blob
+
+        Returns:
+            out:  [B, K, D]  context-enriched blobs (residual + LayerNorm)
+            corr: [B, K, K]  pairwise attention weights
+        """
+        q, k, v = self.q(x), self.k(x), self.v(x)
+        corr = torch.bmm(q, k.transpose(1, 2)) * self.scale        # [B, K, K]
+        corr = corr.masked_fill(~mask.unsqueeze(1), float("-inf"))  # mask key dim
+        attn = F.softmax(corr, dim=-1)
+        attn = attn * mask.unsqueeze(-1).float()                    # zero invalid query rows
+        attn = self.dropout(attn)
+        context = torch.bmm(attn, v)                                # [B, K, D]
+        out = self.norm(x + self.proj(context))
+        return out, attn
+
+
 class AttentionMILHead(nn.Module):
     """
     Attention-based Multiple Instance Learning head for blob classification.
 
     Architecture:
         1. Instance scoring: u_k = φ(b_k) where φ is a linear projection
-        2. Attention computation: α_k = softmax(a(b_k)) over valid blobs
-        3. Bag aggregation: z = Σ α_k * u_k
-        4. Classification: ŷ = softmax(W * z)
+        2. (Optional) Blob interaction: self-attention across K blobs
+        3. Attention computation: α_k = softmax(a(b_k)) over valid blobs
+        4. Bag aggregation: z = Σ α_k * u_k
+        5. Classification: ŷ = softmax(W * z)
 
     Args:
         embedding_dim: Dimension of blob embeddings (D)
         num_classes: Number of output classes
         dropout: Dropout rate for regularization
+        use_blob_interaction: If True, apply BlobSelfAttention after instance scoring
 
     Shapes:
         Input:
@@ -106,18 +149,28 @@ class AttentionMILHead(nn.Module):
         Output:
             logits: [B, num_classes]
             attention_weights: [B, K] normalized importance scores
+            blob_corr: [B, K, K] pairwise correlation, or None if use_blob_interaction=False
     """
 
     def __init__(
-        self, embedding_dim: int = 100, num_classes: int = 2, dropout: float = 0.1
+        self,
+        embedding_dim: int = 100,
+        num_classes: int = 2,
+        dropout: float = 0.1,
+        use_blob_interaction: bool = False,
     ):
         super().__init__()
 
         self.embedding_dim = embedding_dim
         self.num_classes = num_classes
+        self.use_blob_interaction = use_blob_interaction
 
         # Instance scoring network φ: [D] → [D]
         self.instance_scorer = nn.Linear(embedding_dim, embedding_dim)
+
+        # Optional inter-blob self-attention
+        if use_blob_interaction:
+            self.blob_interaction = BlobSelfAttention(embedding_dim, dropout=dropout)
 
         # Attention gate a: [D] → [1]
         self.attention_gate = nn.Linear(embedding_dim, 1)
@@ -145,7 +198,7 @@ class AttentionMILHead(nn.Module):
 
     def forward(
         self, blob_embeddings: torch.Tensor, mask: torch.Tensor
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    ) -> Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
         """
         Forward pass through MIL head.
 
@@ -156,6 +209,7 @@ class AttentionMILHead(nn.Module):
         Returns:
             logits: [B, num_classes] class predictions
             attention_weights: [B, K] normalized importance scores (sum to 1)
+            blob_corr: [B, K, K] pairwise blob correlation, or None
         """
         B, K, D = blob_embeddings.shape
 
@@ -164,14 +218,19 @@ class AttentionMILHead(nn.Module):
         instance_features = F.relu(instance_features)
         instance_features = self.dropout(instance_features)
 
-        # Step 2: Compute attention logits a(b_k) → [B, K, 1]
+        # Step 2 (optional): Inter-blob self-attention
+        blob_corr = None
+        if self.use_blob_interaction:
+            instance_features, blob_corr = self.blob_interaction(instance_features, mask)
+
+        # Step 3: Compute attention logits a(b_k) → [B, K, 1]
         attention_logits = self.attention_gate(blob_embeddings)  # [B, K, 1]
         attention_logits = attention_logits.squeeze(-1)  # [B, K]
 
-        # Step 3: Mask invalid blobs (padding)
+        # Step 4: Mask invalid blobs (padding)
         attention_logits = self._apply_mask(attention_logits, mask)
 
-        # Step 4: Normalize to get attention weights α_k
+        # Step 5: Normalize to get attention weights α_k
         attention_weights = F.softmax(attention_logits, dim=-1)  # [B, K]
 
         # Ensure masked positions have exactly zero attention
@@ -181,15 +240,15 @@ class AttentionMILHead(nn.Module):
         attention_sum = attention_weights.sum(dim=-1, keepdim=True).clamp(min=1e-9)
         attention_weights = attention_weights / attention_sum
 
-        # Step 5: Weighted aggregation z = Σ α_k * u_k
+        # Step 6: Weighted aggregation z = Σ α_k * u_k
         bag_representation = torch.einsum(
             "bk,bkd->bd", attention_weights, instance_features
         )
 
-        # Step 6: Classification
+        # Step 7: Classification
         logits = self.classifier(bag_representation)  # [B, num_classes]
 
-        return logits, attention_weights
+        return logits, attention_weights, blob_corr
 
     def _apply_mask(self, scores: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
         """Apply mask to attention scores by setting invalid positions to -inf."""
@@ -236,24 +295,24 @@ class AttentionMILHead(nn.Module):
 
 class MILDecoder(nn.Module):
     """
-    MIL-based decoder that handles variable-length cluster features.
-    
+    MIL-based decoder that handles variable-length blob features.
+
     Combines pooling + classification for Multiple Instance Learning:
-    - Accepts cluster features from partitioner (variable K per protein)
-    - Pads to max_clusters and creates mask
+    - Accepts blob features from partitioner (variable K per protein)
+    - Pads to num_blobs_per_protein and creates mask
     - Applies attention-based MIL pooling
     - Returns logits + attention weights for interpretability
-    
+
     Args:
-        input_dim: Dimension of cluster embeddings (from encoder)
+        input_dim: Dimension of blob embeddings (from encoder)
         num_classes: Number of output classes
         dropout: Dropout rate (default: 0.1)
         return_attention: Return attention weights in extra dict (default: True)
-        max_clusters: Manual override for max clusters (default: None = auto-detect)
-    
+        num_blobs_per_protein: Manual override for blob count (default: None = auto-detect)
+
     Example:
         >>> decoder = MILDecoder(input_dim=100, num_classes=3)
-        >>> # After partitioner: cluster_features [total_clusters, 100]
+        >>> # After partitioner: blob_features [total_blobs, 100]
         >>> logits, extra = decoder(batch_data)
         >>> attention = extra['attention_weights']  # [B, max_K]
     """
@@ -264,21 +323,23 @@ class MILDecoder(nn.Module):
         num_classes: int,
         dropout: float = 0.1,
         return_attention: bool = True,
-        max_clusters: Optional[int] = None,
+        num_blobs_per_protein: Optional[int] = None,
+        use_blob_interaction: bool = False,
     ):
         super().__init__()
-        
+
         self.input_dim = input_dim
         self.embedding_dim = input_dim  # Alias for compatibility
         self.num_classes = num_classes
         self.return_attention = return_attention
-        self.max_clusters = max_clusters
-        
+        self.num_blobs_per_protein = num_blobs_per_protein
+
         # Core MIL head
         self.mil_head = AttentionMILHead(
             embedding_dim=input_dim,
             num_classes=num_classes,
             dropout=dropout,
+            use_blob_interaction=use_blob_interaction,
         )
 
     def forward(self, batch_data) -> Tuple[torch.Tensor, Dict]:
@@ -287,109 +348,103 @@ class MILDecoder(nn.Module):
         
         Args:
             batch_data: PyTorch Geometric Batch object with:
-                - cluster_features: [total_clusters, D] from partitioner
-                - cluster_batch: [total_clusters] cluster → protein mapping
+                - blob_features: [total_blobs, D] from partitioner
+                - blob_batch: [total_blobs] blob → protein mapping
         
         Returns:
             logits: [B, num_classes] classification logits
             extra: Dict with optional attention weights and mask
         """
-        # Extract cluster features and batch assignment
-        cluster_features = batch_data.cluster_features
-        cluster_batch = batch_data.cluster_batch
+        # Extract blob features and batch assignment
+        blob_features = batch_data.blob_features
+        blob_batch = batch_data.blob_batch
         
         # Prepare padded batch with mask
         padded_features, mask = self._prepare_mil_batch(
-            cluster_features, cluster_batch, self.max_clusters
+            blob_features, blob_batch, self.num_blobs_per_protein
         )
-        
+
+        # Override mask with structural seed validity if available
+        seed_valid_per_graph = getattr(batch_data, "blob_seed_valid_per_graph", None)
+        if seed_valid_per_graph is not None:
+            mask = seed_valid_per_graph
+
         # Forward through MIL head
-        logits, attention_weights = self.mil_head(padded_features, mask)
+        logits, attention_weights, blob_corr = self.mil_head(padded_features, mask)
         instance_logits, instance_probabilities = (
             self.mil_head.get_instance_predictions(padded_features, mask)
         )
-        
+
         # Package auxiliary outputs
         extra = {}
         if self.return_attention:
             extra['attention_weights'] = attention_weights
-            extra['cluster_mask'] = mask
+            extra['blob_mask'] = mask
             extra['instance_logits'] = instance_logits
             extra['instance_probabilities'] = instance_probabilities
-            cluster_presence = getattr(batch_data, "cluster_presence", None)
-            if cluster_presence is not None:
-                padded_presence, _ = self._prepare_mil_batch(
-                    cluster_presence.unsqueeze(-1),
-                    cluster_batch,
-                    self.max_clusters,
-                )
-                padded_presence = padded_presence.squeeze(-1)
-                extra['cluster_presence'] = padded_presence
-                threshold = getattr(batch_data, "cluster_presence_threshold", 0.5)
-                extra['num_active_clusters_per_protein'] = (
-                    (padded_presence > float(threshold)).sum(dim=-1)
-                )
-            # Also store cluster counts per protein for analysis
-            batch_size = cluster_batch.max().item() + 1
-            num_clusters = torch.tensor(
-                [(cluster_batch == i).sum().item() for i in range(batch_size)],
-                device=cluster_features.device
+            if blob_corr is not None:
+                extra['blob_correlation'] = blob_corr  # [B, K, K]
+            # Store blob counts per protein for analysis
+            batch_size = blob_batch.max().item() + 1
+            num_blobs = torch.tensor(
+                [(blob_batch == i).sum().item() for i in range(batch_size)],
+                device=blob_features.device
             )
-            extra['num_clusters_per_protein'] = num_clusters
-        
+            extra['num_blobs_per_protein'] = num_blobs
+
         return logits, extra
 
     def _prepare_mil_batch(
         self,
-        cluster_features: torch.Tensor,
-        cluster_batch: torch.Tensor,
-        max_clusters: Optional[int] = None,
+        blob_features: torch.Tensor,
+        blob_batch: torch.Tensor,
+        num_blobs_per_protein: Optional[int] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Convert partitioner output to MIL input format.
-        
+
         Transforms:
-            cluster_features: [total_clusters, D] → [B, max_K, D]
-            cluster_batch: [total_clusters] → mask: [B, max_K]
-        
+            blob_features: [total_blobs, D] → [B, max_K, D]
+            blob_batch: [total_blobs] → mask: [B, max_K]
+
         Args:
-            cluster_features: Concatenated cluster features from all proteins
-            cluster_batch: Maps each cluster to its protein index
-            max_clusters: Maximum number of clusters (None = auto-detect from batch)
-        
+            blob_features: Concatenated blob features from all proteins
+            blob_batch: Maps each blob to its protein index
+            num_blobs_per_protein: Maximum blob count (None = auto-detect from batch)
+
         Returns:
-            padded_features: [B, max_K, D] zero-padded cluster features
+            padded_features: [B, max_K, D] zero-padded blob features
             mask: [B, max_K] boolean mask (True = valid, False = padding)
         """
-        device = cluster_features.device
-        batch_size = cluster_batch.max().item() + 1
-        
-        # Count clusters per protein
-        num_clusters = [
-            (cluster_batch == i).sum().item() for i in range(batch_size)
+        device = blob_features.device
+        batch_size = blob_batch.max().item() + 1
+
+        # Count blobs per protein
+        num_blobs = [
+            (blob_batch == i).sum().item() for i in range(batch_size)
         ]
-        
-        # Determine max clusters
-        if max_clusters is None:
-            max_clusters = max(num_clusters)
-        
-        D = cluster_features.shape[-1]
-        
+
+        # Determine max blobs
+        if num_blobs_per_protein is None:
+            num_blobs_per_protein = max(num_blobs)
+
+        D = blob_features.shape[-1]
+
         # Initialize padded tensor and mask
-        padded = torch.zeros(batch_size, max_clusters, D, device=device)
-        mask = torch.zeros(batch_size, max_clusters, dtype=torch.bool, device=device)
-        
-        # Fill in cluster features for each protein
+        padded = torch.zeros(batch_size, num_blobs_per_protein, D, device=device)
+        mask = torch.zeros(batch_size, num_blobs_per_protein, dtype=torch.bool, device=device)
+
+        # Fill in blob features for each protein
         for i in range(batch_size):
-            cluster_idx = (cluster_batch == i).nonzero(as_tuple=True)[0]
-            n = len(cluster_idx)
-            
-            # Clip if exceeds max_clusters (shouldn't happen if max_clusters=None)
-            n = min(n, max_clusters)
-            
-            padded[i, :n] = cluster_features[cluster_idx[:n]]
+            blob_idx = (blob_batch == i).nonzero(as_tuple=True)[0]
+            n = len(blob_idx)
+
+            # Clip if exceeds num_blobs_per_protein (shouldn't happen if None)
+            n = min(n, num_blobs_per_protein)
+
+            padded[i, :n] = blob_features[blob_idx[:n]]
             mask[i, :n] = True
-        
+
         return padded, mask
 
     def get_output_dim(self) -> int:
@@ -407,7 +462,7 @@ def create_mil_decoder(
     Factory function to create MIL decoder with standard settings.
     
     Args:
-        input_dim: Cluster embedding dimension
+        input_dim: Blob embedding dimension
         num_classes: Number of output classes
         dropout: Dropout rate
         return_attention: Return attention weights for analysis

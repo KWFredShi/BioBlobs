@@ -55,8 +55,8 @@ def test_bioblobs_partitioner_forward_and_gradients():
     batch = _make_batch()
     partitioner = BioBlobsPartitioner(
         input_dim=8,
-        max_clusters=3,
-        locality_radius=1.5,
+        num_blobs_per_protein=3,
+        seed_radius=1.5,
         emit_interpretability=True,
     )
 
@@ -64,19 +64,19 @@ def test_bioblobs_partitioner_forward_and_gradients():
 
     batch = partitioner(batch)
 
-    assert batch.cluster_features.shape == (6, 8)
-    assert batch.cluster_batch.tolist() == [0, 0, 0, 1, 1, 1]
-    assert batch.cluster_presence.shape == (6,)
-    assert batch.cluster_presence_per_graph.shape == (2, 3)
+    assert batch.blob_features.shape == (6, 8)
+    assert batch.blob_batch.tolist() == [0, 0, 0, 1, 1, 1]
+    assert batch.blob_seed_valid.shape == (6,)
+    assert batch.blob_seed_valid_per_graph.shape == (2, 3)
     assert batch.seed_indices_per_graph.shape == (2, 3)
     assert batch.blob_memberships_soft.shape[:2] == (2, 3)
     assert torch.isfinite(batch.partitioner_loss)
-    assert "blob_avg_active_clusters" in batch.partitioner_metrics
+    assert "blob_avg_mass" in batch.partitioner_metrics
 
     payload = batch.partitioner_interpretability
     assert payload["assignment_type"] == "soft"
-    assert payload["num_clusters_per_graph"].tolist() == [3, 3]
-    assert payload["cluster_presence_per_graph"].shape == (2, 3)
+    assert payload["num_blobs_per_graph"].tolist() == [3, 3]
+    assert "cluster_presence_per_graph" not in payload
     assert payload["seed_indices_per_graph"].shape == (2, 3)
     assert payload["valid_node_local_indices_per_graph"][0].tolist() == [0, 1, 2, 3]
 
@@ -85,7 +85,7 @@ def test_bioblobs_partitioner_forward_and_gradients():
         valid_seed_idx = valid_seed_idx[valid_seed_idx >= 0]
         assert valid_seed_idx.unique().numel() == valid_seed_idx.numel()
 
-    loss = batch.cluster_features.sum() + batch.partitioner_loss
+    loss = batch.blob_features.sum() + batch.partitioner_loss
     loss.backward()
     assert batch.node_features.grad is not None
 
@@ -94,13 +94,13 @@ def test_bioblobs_partitioner_respects_locality_and_mask():
     batch = _make_batch()
     partitioner = BioBlobsPartitioner(
         input_dim=8,
-        max_clusters=2,
-        locality_radius=1.1,
+        num_blobs_per_protein=2,
+        seed_radius=1.1,
     )
 
     batch = partitioner(batch)
     assignments = batch.blob_memberships_soft.detach()
-    batch_size, max_clusters, max_nodes = assignments.shape
+    batch_size, num_blobs_per_protein, max_nodes = assignments.shape
 
     dense_x = torch.zeros(batch_size, max_nodes, 3)
     dense_mask = torch.zeros(batch_size, max_nodes, dtype=torch.bool)
@@ -109,7 +109,7 @@ def test_bioblobs_partitioner_respects_locality_and_mask():
         dense_mask[graph_idx, : data.mask.size(0)] = data.mask
 
     for graph_idx in range(batch_size):
-        for slot_idx in range(max_clusters):
+        for slot_idx in range(num_blobs_per_protein):
             seed_idx = batch.seed_indices_per_graph[graph_idx, slot_idx].item()
             if seed_idx < 0:
                 continue
@@ -140,8 +140,8 @@ def test_bioblobs_framework_mil_integration():
                 ),
                 "enabled": True,
                 "pooling": "mean",
-                "max_clusters": 3,
-                "locality_radius": 2.0,
+                "num_blobs_per_protein": 3,
+                "seed_radius": 2.0,
                 "emit_interpretability": True,
             },
             "codebooks": {"enabled": False},
@@ -163,8 +163,8 @@ def test_bioblobs_framework_mil_integration():
     assert "partitioner_info" in extra
     assert "partitioner_loss" in extra
     assert "partitioner_metrics" in extra
-    assert extra["partitioner_info"]["num_clusters_per_protein"] == [3, 3]
-    assert "cluster_presence_per_graph" in extra["partitioner_info"]
+    assert extra["partitioner_info"]["num_blobs_per_protein"] == [3, 3]
+    assert "blob_seed_valid_per_graph" in extra["partitioner_info"]
 
 
 if __name__ == "__main__":

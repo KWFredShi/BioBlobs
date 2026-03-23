@@ -241,7 +241,7 @@ class MultiStageBioBlobsLightning(pl.LightningModule):
         )  # [B, max_N]
 
         # Apply partitioner (adj=None; pass sparse graph info so the partitioner takes the fast path)
-        cluster_features, assignment_matrix = self.model.partitioner(
+        blob_features, assignment_matrix = self.model.partitioner(
             dense_x,
             None,
             mask,
@@ -249,14 +249,14 @@ class MultiStageBioBlobsLightning(pl.LightningModule):
             batch_vec=batch,
             dense_index=dense_index,
         )
-        cluster_valid_mask = assignment_matrix.sum(dim=1) > 0
+        blob_valid_mask = assignment_matrix.sum(dim=1) > 0
 
         # Global residue pooling for attention query
         residue_pooled = self.model._pool_nodes(node_features, batch)
 
-        # Global-to-cluster attention (bypass mode uses original cluster features)
-        c_star, cluster_importance, _ = self.model.global_cluster_attn(
-            residue_pooled, cluster_features, cluster_valid_mask
+        # Global-to-blob attention (bypass mode uses original blob features)
+        c_star, blob_importance, _ = self.model.global_cluster_attn(
+            residue_pooled, blob_features, blob_valid_mask
         )
 
         # Feature-wise gated fusion
@@ -274,9 +274,8 @@ class MultiStageBioBlobsLightning(pl.LightningModule):
                 "commitment_loss": torch.tensor(0.0),
             },
             "code_indices": torch.zeros(
-                cluster_features.shape[:2], dtype=torch.long, device=logits.device
+                blob_features.shape[:2], dtype=torch.long, device=logits.device
             ),
-            "presence": torch.zeros(cluster_features.shape[:2], device=logits.device),
         }
 
         return logits, assignment_matrix, extra
@@ -381,9 +380,9 @@ class MultiStageBioBlobsLightning(pl.LightningModule):
                 h_V, batch.edge_index, h_E, seq, batch.batch
             )
             # For bypass mode, we can't get attention importance scores
-            cluster_importance = None
+            blob_importance = None
         else:
-            logits, assignment_matrix, extra, cluster_importance = self.model(
+            logits, assignment_matrix, extra, blob_importance = self.model(
                 h_V, batch.edge_index, h_E, seq, batch.batch, return_importance=True
             )
 
@@ -407,17 +406,17 @@ class MultiStageBioBlobsLightning(pl.LightningModule):
         self.log("test_acc", acc, on_step=False, on_epoch=True, batch_size=batch_size)
 
         # Log importance statistics if available
-        if cluster_importance is not None:
+        if blob_importance is not None:
             # Compute importance statistics
             valid_mask = assignment_matrix.sum(dim=1) > 0  # [B, S]
-            masked_importance = cluster_importance * valid_mask.float()
+            masked_importance = blob_importance * valid_mask.float()
 
             # Average max importance per protein
             max_importance = masked_importance.max(dim=1)[0].mean()
 
             # Entropy of importance distribution per protein
             importance_entropy = []
-            for b in range(cluster_importance.size(0)):
+            for b in range(blob_importance.size(0)):
                 valid_imp = masked_importance[b][valid_mask[b]]
                 if len(valid_imp) > 0:
                     p = valid_imp + 1e-8
