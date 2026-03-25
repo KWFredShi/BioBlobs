@@ -7,6 +7,7 @@ object.  Adding support for a new encoder only requires adding a new
 
 import math
 from abc import ABC, abstractmethod
+from typing import Optional
 
 import numpy as np
 import torch
@@ -16,6 +17,29 @@ import torch_geometric.data
 
 from ..features import _normalize, _rbf
 from ..modules.encoders.config import resolve_encoder_name
+
+# ---------------------------------------------------------------------------
+# Custom Data subclass for correct PyG batching of line-graph attributes
+# ---------------------------------------------------------------------------
+
+class ProteinData(torch_geometric.data.Data):
+    """torch_geometric Data with correct batching for line_edge_index.
+
+    PyG's default __inc__ increments any ``*_index`` attribute by num_nodes.
+    line_edge_index indexes into the *edge* space, so it must be incremented
+    by num_edges instead.
+    """
+
+    def __inc__(self, key, value, *args, **kwargs):
+        if key == "line_edge_index":
+            return self.num_edges
+        return super().__inc__(key, value, *args, **kwargs)
+
+    def __cat_dim__(self, key, value, *args, **kwargs):
+        if key == "line_edge_index":
+            return -1  # concatenate along columns, same as edge_index
+        return super().__cat_dim__(key, value, *args, **kwargs)
+
 
 # ---------------------------------------------------------------------------
 # Module-level constants
@@ -271,7 +295,7 @@ class GVPFeaturizer(BaseFeaturizer):
             label = protein.get("label", 0)
             y = _label_to_tensor(label, device=self.device)
 
-        data = torch_geometric.data.Data(
+        data = ProteinData(
             x=X_ca,
             seq=seq,
             name=name,
@@ -300,17 +324,25 @@ class GVPFeaturizer(BaseFeaturizer):
 class GearNetFeaturizer(BaseFeaturizer):
     """Featurizer for GearNet / GearNet-Edge."""
 
-    def __init__(self, edge_method, edge_value, device):
+    def __init__(self, edge_method, edge_value, device, num_angle_bin: Optional[int] = None):
         self.edge_method = edge_method
         self.edge_value = edge_value
         self.device = device
+        self.num_angle_bin = num_angle_bin  # None for plain GearNet; set for GearNet-Edge
 
     @classmethod
     def from_config(cls, ds_cfg, enc_cfg=None) -> "GearNetFeaturizer":
         edge_types = ds_cfg.get("edge_types", "knn_30") if hasattr(ds_cfg, "get") else getattr(ds_cfg, "edge_types", "knn_30")
         edge_method, edge_value = _parse_edge_types(edge_types)
         device = ds_cfg.get("device", "cpu") if hasattr(ds_cfg, "get") else getattr(ds_cfg, "device", "cpu")
-        return cls(edge_method, edge_value, device)
+        num_angle_bin = None
+        if enc_cfg is not None:
+            num_angle_bin = (
+                enc_cfg.get("num_angle_bin", None)
+                if hasattr(enc_cfg, "get")
+                else getattr(enc_cfg, "num_angle_bin", None)
+            )
+        return cls(edge_method, edge_value, device, num_angle_bin)
 
     def featurize(self, protein: dict) -> torch_geometric.data.Data:
         name = protein["name"]
@@ -409,7 +441,7 @@ class GearNetFeaturizer(BaseFeaturizer):
             label = protein.get("label", 0)
             y = _label_to_tensor(label, device=self.device)
 
-        data = torch_geometric.data.Data(
+        data = ProteinData(
             x=X_ca,
             seq=seq,
             name=name,
@@ -421,6 +453,18 @@ class GearNetFeaturizer(BaseFeaturizer):
             mask=mask,
             y=y,
         )
+
+        if self.num_angle_bin is not None:
+            from ..modules.encoders.gearnet_encoder import _build_line_graph
+            lei, ab = _build_line_graph(edge_index, X_ca, self.num_angle_bin)
+            data.line_edge_index = (
+                lei if lei is not None
+                else torch.empty((2, 0), dtype=torch.long, device=self.device)
+            )
+            data.angle_bins = (
+                ab if ab is not None
+                else torch.empty((0,), dtype=torch.long, device=self.device)
+            )
 
         if "partition" in protein and protein["partition"] is not None:
             data.partition = protein["partition"]
@@ -527,7 +571,7 @@ class ESM2StaticGraphFeaturizer(BaseFeaturizer):
             label = protein.get("label", 0)
             y = _label_to_tensor(label, device=self.device)
 
-        data = torch_geometric.data.Data(
+        data = ProteinData(
             x=x_ca,
             seq=seq,
             name=name,

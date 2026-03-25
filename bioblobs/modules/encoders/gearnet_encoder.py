@@ -52,30 +52,46 @@ def _build_line_graph(
     if counts.numel() == 0:
         return None, None
 
-    max_count = int(counts.max().item())
-    if max_count <= 1:
+    if int(counts.max().item()) <= 1:
         return None, None
 
     starts = torch.cumsum(counts, dim=0) - counts  # [G]
-    local_idx = torch.arange(max_count, device=device, dtype=torch.long)  # [M]
+    num_sorted = sort_perm.size(0)  # E
 
-    # Valid slots per destination group.
-    valid = local_idx.unsqueeze(0) < counts.unsqueeze(1)  # [G, M]
-    global_sorted_pos = starts.unsqueeze(1) + local_idx.unsqueeze(0)  # [G, M]
+    # For each sorted edge, record which group it belongs to and its local position.
+    group_of_sorted = torch.repeat_interleave(
+        torch.arange(counts.size(0), device=device, dtype=torch.long), counts
+    )  # [E]
+    local_pos = torch.arange(num_sorted, device=device, dtype=torch.long) - starts[group_of_sorted]  # [E]
 
-    # Ordered pair grid per group.
-    src_sorted_pos = global_sorted_pos.unsqueeze(2).expand(-1, -1, max_count)  # [G, M, M]
-    dst_sorted_pos = global_sorted_pos.unsqueeze(1).expand(-1, max_count, -1)  # [G, M, M]
+    # Each edge pairs with (group_size - 1) others in its group.
+    pair_counts = counts[group_of_sorted] - 1  # [E]
+    total_pairs = int(pair_counts.sum().item())
 
-    pair_mask = valid.unsqueeze(2) & valid.unsqueeze(1)
-    off_diag = local_idx.view(1, -1, 1) != local_idx.view(1, 1, -1)
-    pair_mask = pair_mask & off_diag
-
-    if not pair_mask.any():
+    if total_pairs == 0:
         return None, None
 
-    line_src = sort_perm[src_sorted_pos[pair_mask]]  # [L]
-    line_dst = sort_perm[dst_sorted_pos[pair_mask]]  # [L]
+    # src side: each sorted-edge index repeated pair_counts[e] times.
+    sorted_edge_ids = torch.arange(num_sorted, device=device, dtype=torch.long)
+    src_sorted_pos = torch.repeat_interleave(sorted_edge_ids, pair_counts)  # [L]
+
+    # Segment-arange: within-pair index 0..pair_counts[e]-1 for each edge e.
+    cum_starts = torch.zeros(num_sorted, dtype=torch.long, device=device)
+    if num_sorted > 1:
+        cum_starts[1:] = pair_counts[:-1].cumsum(0)
+    within_pair = (
+        torch.arange(total_pairs, device=device, dtype=torch.long)
+        - torch.repeat_interleave(cum_starts, pair_counts)
+    )  # [L]
+
+    # dst local position: skip self by shifting indices >= k up by 1.
+    k = local_pos[src_sorted_pos]  # [L]
+    dst_local = within_pair + (within_pair >= k).long()  # [L]
+
+    dst_sorted_pos = starts[group_of_sorted[src_sorted_pos]] + dst_local  # [L]
+
+    line_src = sort_perm[src_sorted_pos]  # [L]
+    line_dst = sort_perm[dst_sorted_pos]  # [L]
     line_edge_index = torch.stack([line_src, line_dst], dim=0)  # [2, L]
 
     # Compute edge directions on original graph.
@@ -136,11 +152,20 @@ class GearNetLayer(nn.Module):
         num_nodes = x.size(0)
         num_edges = edge_index.size(1)
 
-        msg = x.new_zeros((num_edges, self.hidden_dim))
+        sort_idx = torch.argsort(edge_type, stable=True)
+        sorted_src = src[sort_idx]
+        boundaries = torch.cat([
+            edge_type.new_zeros(1),
+            torch.bincount(edge_type, minlength=self.num_relation).cumsum(0),
+        ])
+        msg_sorted = x.new_zeros((num_edges, self.hidden_dim))
         for rel_id, rel_linear in enumerate(self.rel_linears):
-            mask = edge_type == rel_id
-            if mask.any():
-                msg[mask] = rel_linear(x[src[mask]])
+            s = int(boundaries[rel_id].item())
+            e = int(boundaries[rel_id + 1].item())
+            if s < e:
+                msg_sorted[s:e] = rel_linear(x[sorted_src[s:e]])
+        msg = x.new_empty((num_edges, self.hidden_dim))
+        msg[sort_idx] = msg_sorted
 
         if self.use_edge_h:
             if edge_h is None:
@@ -189,11 +214,20 @@ class GearNetEdgeLayer(nn.Module):
             src_line = line_edge_index[0]
             dst_line = line_edge_index[1]
 
-            msg = edge_h.new_zeros((num_line_edges, self.hidden_dim))
+            sort_idx = torch.argsort(angle_bins, stable=True)
+            sorted_src_line = src_line[sort_idx]
+            boundaries = torch.cat([
+                angle_bins.new_zeros(1),
+                torch.bincount(angle_bins, minlength=self.num_angle_bin).cumsum(0),
+            ])
+            msg_sorted = edge_h.new_zeros((num_line_edges, self.hidden_dim))
             for angle_id, angle_linear in enumerate(self.angle_linears):
-                mask = angle_bins == angle_id
-                if mask.any():
-                    msg[mask] = angle_linear(edge_h[src_line[mask]])
+                s = int(boundaries[angle_id].item())
+                e = int(boundaries[angle_id + 1].item())
+                if s < e:
+                    msg_sorted[s:e] = angle_linear(edge_h[sorted_src_line[s:e]])
+            msg = edge_h.new_empty((num_line_edges, self.hidden_dim))
+            msg[sort_idx] = msg_sorted
 
             out.scatter_add_(0, dst_line.unsqueeze(-1).expand(-1, self.hidden_dim), msg)
 
@@ -312,11 +346,18 @@ class GearNetEdgeEncoder(ProteinEncoder):
         x = F.relu(self.node_input(node_feat))
         edge_h = F.relu(self.edge_input_proj(edge_feat))
 
-        line_edge_index, angle_bins = _build_line_graph(
-            edge_index=edge_index,
-            x=x_coord,
-            num_angle_bin=self.num_angle_bin,
-        )
+        if hasattr(batch_data, "line_edge_index"):
+            line_edge_index = batch_data.line_edge_index
+            angle_bins = batch_data.angle_bins
+            if line_edge_index.numel() == 0:
+                line_edge_index = None
+                angle_bins = None
+        else:
+            line_edge_index, angle_bins = _build_line_graph(
+                edge_index=edge_index,
+                x=x_coord,
+                num_angle_bin=self.num_angle_bin,
+            )
 
         for layer_idx in range(self.num_layers):
             if line_edge_index is not None and line_edge_index.numel() > 0:

@@ -208,6 +208,81 @@ def test_gearnet_forward():
     print("✓ Forward checks passed")
 
 
+def test_build_line_graph_semantics():
+    """Verify _build_line_graph structure and angles on a fully-determined geometry.
+
+    Graph: 4 nodes.  Node positions along axes so angles are 90 degrees.
+      - edges: 0->1, 0->2, 1->0, 2->0  (bidirectional star centred on 0)
+      - Destination 0 receives edges 1->0 (id 2) and 2->0 (id 3).
+        These two form the only two line-graph edges.
+      - Direction 1->0: pos[0]-pos[1] = (-1,0,0); direction 2->0: pos[0]-pos[2] = (0,-1,0).
+        dot = 0  =>  angle = pi/2  =>  bin = floor(0.5 * num_bins) with num_bins=4 => bin 2.
+    """
+    x = torch.tensor([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]])
+    edge_index = torch.tensor([[0, 0, 1, 2], [1, 2, 0, 0]], dtype=torch.long)
+
+    lei, ab = _build_line_graph(edge_index=edge_index, x=x, num_angle_bin=4)
+
+    assert lei is not None and ab is not None, "Expected non-empty line graph"
+    assert lei.shape == (2, 2), f"Expected 2 line edges, got {lei.shape}"
+
+    # Both line edges must connect the two edges arriving at node 0 (edge ids 2 and 3).
+    pairs = set(map(tuple, lei.t().tolist()))
+    assert pairs == {(2, 3), (3, 2)}, f"Unexpected line edge pairs: {pairs}"
+
+    # Both angles should be in bin 2 (angle = pi/2 with num_angle_bin=4).
+    assert ab.tolist() == [2, 2], f"Unexpected angle bins: {ab.tolist()}"
+
+    print("✓ Line-graph semantic checks passed")
+
+
+def test_gearnet_edge_cached_vs_onthefly():
+    """GearNetEdgeEncoder must give identical output whether line graph is cached or computed.
+
+    This validates that:
+    1. The cached path (line_edge_index / angle_bins on batch_data) is used correctly.
+    2. The fallback path produces the same result.
+    """
+    torch.manual_seed(42)
+    encoder = GearNetEdgeEncoder(
+        node_in_dim=21,
+        edge_in_dim=59,
+        hidden_dim=32,
+        num_layers=2,
+        num_relation=5,
+        num_angle_bin=4,
+        drop_rate=0.0,   # deterministic
+        short_cut=False,
+    )
+    encoder.eval()
+
+    graphs = [_synthetic_graph(8), _synthetic_graph(6)]
+    batch = Batch.from_data_list(graphs)
+
+    # Fallback path: no cached attrs on batch
+    with torch.no_grad():
+        out_fallback = encoder(batch).node_features.clone()
+
+    # Cached path: attach pre-computed line graph attrs directly.
+    # For single-graph or same-device testing we can attach after-the-fact
+    # (bypasses ProteinData batching, but covers the encoder read-path).
+    lei, ab = _build_line_graph(
+        edge_index=batch.edge_index,
+        x=batch.x,
+        num_angle_bin=4,
+    )
+    batch.line_edge_index = lei if lei is not None else torch.empty((2, 0), dtype=torch.long)
+    batch.angle_bins = ab if ab is not None else torch.empty((0,), dtype=torch.long)
+
+    with torch.no_grad():
+        out_cached = encoder(batch).node_features.clone()
+
+    assert torch.allclose(out_fallback, out_cached, atol=1e-6), (
+        f"Cached and on-the-fly outputs differ: max diff = {(out_fallback - out_cached).abs().max().item()}"
+    )
+    print("✓ Cached vs. on-the-fly equivalence check passed")
+
+
 def test_ec_dataset_test_mode():
     """
     Integration check: run get_dataset() in test_mode with GearNet featurization.
@@ -276,6 +351,8 @@ if __name__ == "__main__":
     print("=" * 70)
     test_gearnet_featurization()
     test_gearnet_forward()
+    test_build_line_graph_semantics()
+    test_gearnet_edge_cached_vs_onthefly()
     test_ec_dataset_test_mode()
     print("=" * 70)
     print("✅ GearNet minimal validation passed")
