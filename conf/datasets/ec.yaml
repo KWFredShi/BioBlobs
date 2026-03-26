@@ -1,4 +1,5 @@
 dataset_name: ec
+ec_level: 1  # EC hierarchy level to predict (1-4). Proteins without this level are filtered out.
 split: random
 split_similarity_threshold: 0.7
 data_dir: /home/wangx86/ongoing/BioBlobs/data  #absolute path

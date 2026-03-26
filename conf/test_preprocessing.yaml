@@ -1,4 +1,9 @@
 defaults:
   - datasets: ec
-
-
+  - encoders: gvp
+  - partitioners: none
+  - codebooks: none
+  - decoders: mlp
+  - training: baseline
+  - tasks: multi-class
+  - _self_

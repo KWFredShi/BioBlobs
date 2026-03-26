@@ -57,7 +57,7 @@ def main() -> None:
     cfg.wandb.job_name = "mil_tune"
     cfg.wandb.job_type = "mil_tune"
 
-    wandb.run.name = build_run_name(cfg)
+    wandb.run.name = f"{build_run_name(cfg)}_{wandb.run.id}"
 
     run_id = sanitize_path_component(getattr(wandb.run, "id", wandb.run.name))
     raw_sweep_id = getattr(wandb.run, "sweep_id", None)

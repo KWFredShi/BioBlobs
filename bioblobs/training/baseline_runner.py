@@ -120,6 +120,9 @@ def build_run_name(cfg: DictConfig) -> str:
     dataset_name = cfg.datasets.dataset_name
     if dataset_name == "go":
         dataset_name = f"{dataset_name}_{cfg.datasets.get('go_branch', 'molecular_function')}"
+    ec_level = cfg.datasets.get("ec_level", 1)
+    if dataset_name == "ec" and ec_level != 1:
+        dataset_name = f"{dataset_name}_l{ec_level}"
     split_name = cfg.datasets.split
     encoder_name = cfg.encoders.name
     partitioner_name = cfg.get("partitioners", {}).get("name", "none")

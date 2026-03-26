@@ -253,7 +253,7 @@ def load_from_pdb_csv_structure(cfg):
     data_dir = cfg.datasets.data_dir
     dataset_name = cfg.datasets.dataset_name
     split = cfg.datasets.split
-    ec_level = 1
+    ec_level = cfg.datasets.get("ec_level", 1)
     edge_types = cfg.datasets.edge_types
     test_mode = cfg.datasets.get("test_mode", False)
     split_similarity_threshold = cfg.datasets.get("split_similarity_threshold", 0.7)
@@ -393,6 +393,23 @@ def load_from_pdb_csv_structure(cfg):
             logger.info(f"Saving {split_name} to cache...")
             torch.save(split_structures, cache_file)
 
+    # Filter proteins that lack the required EC level
+    if ec_level > 1:
+        def _get_ec_string(s):
+            return s.get("target_payload") or s.get("ec_string")
+
+        for split_name in ["train", "val", "test"]:
+            before = len(structures[split_name])
+            structures[split_name] = [
+                s for s in structures[split_name]
+                if len(_get_ec_string(s).split(".")) >= ec_level
+            ]
+            filtered = before - len(structures[split_name])
+            if filtered > 0:
+                logger.info(
+                    f"  {split_name}: filtered {filtered}/{before} proteins lacking EC level {ec_level}"
+                )
+
     # Convert EC strings to integer labels based on selected EC level
     logger.info(f"Converting EC strings to integer labels for level {ec_level}...")
     for split_name in ["train", "val", "test"]:
@@ -405,20 +422,17 @@ def load_from_pdb_csv_structure(cfg):
                 )
             ec_parts = ec_full.split(".")
 
-            if len(ec_parts) > ec_level - 1:
-                ec_level_value = ec_parts[ec_level - 1]
-                if ec_level_value in token_map:
-                    structure["label"] = token_map[ec_level_value]
-                else:
-                    logger.warning(
-                        f"EC level {ec_level} value '{ec_level_value}' not in token_map for {structure['name']}"
-                    )
-                    structure["label"] = 0  # Default to 0 if not found
-            else:
-                logger.warning(
-                    f"EC string '{ec_full}' has fewer than {ec_level} levels for {structure['name']}"
+            if len(ec_parts) < ec_level:
+                raise ValueError(
+                    f"EC string '{ec_full}' has fewer than {ec_level} levels for {structure['name']}. "
+                    "This should not happen after filtering — check the filtering step."
                 )
-                structure["label"] = 0  # Default to 0 if not enough levels
+            ec_level_value = ec_parts[ec_level - 1]
+            if ec_level_value not in token_map:
+                raise ValueError(
+                    f"EC level {ec_level} value '{ec_level_value}' not in token_map for {structure['name']}"
+                )
+            structure["label"] = token_map[ec_level_value]
 
     return finalize_task_datasets(cfg, structures, num_classes)
 

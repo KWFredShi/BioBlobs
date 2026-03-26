@@ -1,0 +1,60 @@
+program: run_bioblobs_sweep.py
+project: BioBlobs
+method: bayes
+command:
+- ${env}
+- ${interpreter}
+- ${program}
+- --config-name
+- baseline_example
+- --compose-override
+- encoders=gvp
+- --compose-override
+- datasets.split=structure
+- --compose-override
+- datasets.ec_level=4
+- ${args_no_hyphens}
+metric:
+  name: best_val_acc
+  goal: maximize
+early_terminate:
+  type: hyperband
+  min_iter: 5
+  eta: 2
+run_cap: 6
+parameters:
+  training.epochs:
+    value: 40
+  training.use_cosine_schedule:
+    value: true
+  training.lr:
+    distribution: log_uniform_values
+    min: 0.0001
+    max: 0.003
+  training.weight_decay:
+    values:
+    - 0.0
+    - 1.0e-05
+    - 0.0001
+  training.warmup_epochs:
+    values:
+    - 0
+    - 5
+  training.batch_size:
+    values:
+    - 64
+    - 128
+  encoders.num_layers:
+    values:
+    - 2
+    - 3
+  encoders.drop_rate:
+    values:
+    - 0.0
+    - 0.1
+    - 0.2
+  decoders.drop_rate:
+    values:
+    - 0.0
+    - 0.1
+    - 0.2

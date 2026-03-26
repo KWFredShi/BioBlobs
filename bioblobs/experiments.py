@@ -21,6 +21,10 @@ def dataset_slug_from_cfg(cfg) -> str:
     if dataset_name == "go":
         go_branch = cfg.datasets.get("go_branch", DEFAULT_GO_BRANCH)
         return f"go_{go_branch}"
+    if dataset_name == "ec":
+        ec_level = cfg.datasets.get("ec_level", 1)
+        if ec_level != 1:
+            return f"ec_l{ec_level}"
     return str(dataset_name)
 
 
