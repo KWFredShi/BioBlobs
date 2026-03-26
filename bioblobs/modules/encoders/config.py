@@ -12,6 +12,17 @@ ENCODER_TARGETS = {
     "esm2_static": (
         "bioblobs.modules.encoders.precomputed_encoder.PrecomputedNodeFeatureEncoder"
     ),
+    "gvp_esm": "bioblobs.modules.encoders.gvp_encoder.GVP_encoder",
+    "gearnet_esm": "bioblobs.modules.encoders.gearnet_encoder.GearNetEncoder",
+    "gearnet_edge_esm": "bioblobs.modules.encoders.gearnet_encoder.GearNetEdgeEncoder",
+}
+
+# Fields used by ESM2 cache infrastructure, not by encoder constructors.
+# Stripped from config before Hydra instantiate for non-esm2_static encoders.
+_ESM_CACHE_FIELDS = {
+    "model_name", "repr_layer", "window_size", "window_overlap",
+    "max_batch_tokens", "cache_dir", "cache_dtype", "precompute_missing",
+    "overwrite_cache", "precompute_device", "output_dim",
 }
 
 
@@ -51,8 +62,15 @@ def resolve_encoder_name(enc_cfg) -> str:
 
 def sanitize_encoder_cfg(enc_cfg):
     """Return a copy of the encoder config without metadata-only fields."""
-    resolve_encoder_name(enc_cfg)
+    name = resolve_encoder_name(enc_cfg)
 
     clean_cfg = OmegaConf.create(OmegaConf.to_container(enc_cfg, resolve=False))
     clean_cfg.pop("name", None)
+
+    # Strip ESM cache fields for non-esm2_static encoders (they are not
+    # constructor params for GVP/GearNet and would cause instantiation errors).
+    if name != "esm2_static":
+        for field in _ESM_CACHE_FIELDS:
+            clean_cfg.pop(field, None)
+
     return clean_cfg

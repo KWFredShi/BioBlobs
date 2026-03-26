@@ -473,7 +473,8 @@ def finalize_task_datasets(cfg, structures, num_classes):
             logger.info("Partitioner disabled, skipping partition generation")
 
     encoder_name = resolve_encoder_name(cfg.encoders)
-    if encoder_name == "esm2_static":
+    _needs_esm_cache = encoder_name == "esm2_static" or encoder_name.endswith("_esm")
+    if _needs_esm_cache:
         from .esm2_cache import prepare_esm2_embedding_cache
 
         logger.info("\nPreparing static ESM2 residue embedding cache...")

@@ -1,0 +1,22 @@
+name: gearnet_edge_esm
+_target_: bioblobs.modules.encoders.gearnet_encoder.GearNetEdgeEncoder
+node_in_dim: 661  # 21 (one-hot AA) + 640 (ESM2) = 661
+edge_in_dim: 59
+hidden_dim: 512
+num_layers: 6
+num_relation: 5
+num_angle_bin: 8
+drop_rate: 0.1
+short_cut: true
+# ESM2 cache configuration (read by prepare_esm2_embedding_cache)
+model_name: "facebook/esm2_t30_150M_UR50D"
+repr_layer: -1
+output_dim: null
+window_size: 1022
+window_overlap: 128
+max_batch_tokens: 8192
+cache_dir: "esm2_static_cache"
+cache_dtype: "float16"
+precompute_missing: true
+overwrite_cache: false
+precompute_device: "cpu"

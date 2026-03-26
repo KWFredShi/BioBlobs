@@ -29,7 +29,7 @@ import yaml
 # Experiment matrix
 # ---------------------------------------------------------------------------
 
-ENCODERS = ["gvp", "gearnet", "gearnet_edge", "esm2_static"]
+ENCODERS = ["gvp", "gearnet", "gearnet_edge", "esm2_static", "gvp_esm", "gearnet_esm", "gearnet_edge_esm"]
 DATASETS = ["ec", "go", "pfam"]
 SPLITS = ["random", "structure"]
 
@@ -79,6 +79,24 @@ _ENCODER_PARAMS: dict[str, dict[str, object]] = {
         "training.batch_size": {"values": [64, 128]},
         "encoders.precompute_missing": {"value": False},
         # No num_layers or drop_rate — encoder is frozen/precomputed
+    },
+    "gvp_esm": {
+        "training.batch_size": {"values": [64, 128]},
+        "encoders.num_layers": {"values": [2, 3]},
+        "encoders.drop_rate": {"values": [0.0, 0.1, 0.2]},
+        "encoders.precompute_missing": {"value": False},
+    },
+    "gearnet_esm": {
+        "training.batch_size": {"values": [32, 64]},
+        "encoders.num_layers": {"values": [5, 6]},
+        "encoders.drop_rate": {"values": [0.0, 0.1, 0.2]},
+        "encoders.precompute_missing": {"value": False},
+    },
+    "gearnet_edge_esm": {
+        "training.batch_size": {"values": [8, 16]},
+        "encoders.num_layers": {"values": [5, 6]},
+        "encoders.drop_rate": {"values": [0.0, 0.1, 0.2]},
+        "encoders.precompute_missing": {"value": False},
     },
 }
 

@@ -1,0 +1,25 @@
+name: gvp_esm
+_target_: bioblobs.modules.encoders.gvp_encoder.GVP_encoder
+node_in_dim: [646, 3]  # 6 (dihedral) + 640 (ESM2) = 646
+node_h_dim: [100, 16]
+edge_in_dim: [32, 1]  # edge_in_dim[0] must equal num_rbf + num_positional_embeddings
+edge_h_dim: [32, 1]
+num_layers: 3
+drop_rate: 0.1
+pooling: sum
+seq_in: false
+# Featurization params (GVP-specific, read by GVPFeaturizer.from_config)
+num_rbf: 16
+num_positional_embeddings: 16
+# ESM2 cache configuration (read by prepare_esm2_embedding_cache)
+model_name: "facebook/esm2_t30_150M_UR50D"
+repr_layer: -1
+output_dim: null
+window_size: 1022
+window_overlap: 128
+max_batch_tokens: 8192
+cache_dir: "esm2_static_cache"
+cache_dtype: "float16"
+precompute_missing: true
+overwrite_cache: false
+precompute_device: "cpu"

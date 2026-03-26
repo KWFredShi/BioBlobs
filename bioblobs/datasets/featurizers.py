@@ -475,6 +475,62 @@ class GearNetFeaturizer(BaseFeaturizer):
 
 
 # ---------------------------------------------------------------------------
+# Hybrid GVP + ESM2 featurizer
+# ---------------------------------------------------------------------------
+
+class GVPESMFeaturizer(GVPFeaturizer):
+    """GVP featurizer with ESM2 embeddings concatenated to scalar node features."""
+
+    def featurize(self, protein: dict) -> torch_geometric.data.Data:
+        data = super().featurize(protein)
+
+        cache_path = protein.get("esm2_cache_path")
+        if cache_path is None:
+            raise KeyError(
+                f"Protein {protein['name']!r} is missing 'esm2_cache_path'. "
+                "Run static ESM2 cache preparation before featurization."
+            )
+
+        with torch.no_grad():
+            esm_features = torch.load(cache_path, map_location="cpu", weights_only=False)
+            esm_features = esm_features.to(device=self.device, dtype=torch.float32)
+            esm_features = torch.nan_to_num(esm_features)
+
+            # Concatenate ESM embeddings to scalar node features: [N, 6] + [N, 640] -> [N, 646]
+            data.node_s = torch.cat([data.node_s, esm_features], dim=-1)
+
+        return data
+
+
+# ---------------------------------------------------------------------------
+# Hybrid GearNet + ESM2 featurizer
+# ---------------------------------------------------------------------------
+
+class GearNetESMFeaturizer(GearNetFeaturizer):
+    """GearNet featurizer with ESM2 embeddings concatenated to node features."""
+
+    def featurize(self, protein: dict) -> torch_geometric.data.Data:
+        data = super().featurize(protein)
+
+        cache_path = protein.get("esm2_cache_path")
+        if cache_path is None:
+            raise KeyError(
+                f"Protein {protein['name']!r} is missing 'esm2_cache_path'. "
+                "Run static ESM2 cache preparation before featurization."
+            )
+
+        with torch.no_grad():
+            esm_features = torch.load(cache_path, map_location="cpu", weights_only=False)
+            esm_features = esm_features.to(device=self.device, dtype=torch.float32)
+            esm_features = torch.nan_to_num(esm_features)
+
+            # Concatenate ESM embeddings to one-hot node features: [N, 21] + [N, 640] -> [N, 661]
+            data.node_feat = torch.cat([data.node_feat, esm_features], dim=-1)
+
+        return data
+
+
+# ---------------------------------------------------------------------------
 # Static ESM2 graph featurizer
 # ---------------------------------------------------------------------------
 
@@ -600,6 +656,9 @@ FEATURIZER_REGISTRY = {
     "gearnet": GearNetFeaturizer,
     "gearnet_edge": GearNetFeaturizer,  # same featurization as gearnet
     "esm2_static": ESM2StaticGraphFeaturizer,
+    "gvp_esm": GVPESMFeaturizer,
+    "gearnet_esm": GearNetESMFeaturizer,
+    "gearnet_edge_esm": GearNetESMFeaturizer,
 }
 
 
