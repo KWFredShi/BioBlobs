@@ -55,7 +55,7 @@ _SHARED_PARAMS: dict[str, object] = {
     "training.use_cosine_schedule": {"value": True},
     "training.lr": {"distribution": "log_uniform_values", "min": 1e-4, "max": 3e-3},
     "training.weight_decay": {"values": [0.0, 1e-5, 1e-4]},
-    "training.warmup_epochs": {"values": [0, 5]},
+    "training.warmup_epochs": {"value": 5},
 }
 
 # Per-encoder params (batch size, architecture search space)
@@ -157,7 +157,7 @@ def build_sweep_config(
         "command": _build_command(experiment_type, encoder, dataset, split, ec_level=ec_level),
         "metric": {"name": _DATASET_METRIC[dataset], "goal": "maximize"},
         "early_terminate": {"type": "hyperband", "min_iter": 5, "eta": 2},
-        "run_cap": 6,
+        "run_cap": 6 if experiment_type == "baselines" else 12,
         "parameters": _build_parameters(experiment_type, encoder),
     }
 

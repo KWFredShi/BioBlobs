@@ -10,5 +10,11 @@
   "baseline_gearnet_ec_l3_random": "xwang38438/BioBlobs/o1ryekzb",
   "baseline_gearnet_ec_l3_structure": "xwang38438/BioBlobs/ffn5obuf",
   "baseline_esm2_static_ec_l3_random": "xwang38438/BioBlobs/h1r2251l",
-  "baseline_esm2_static_ec_l3_structure": "xwang38438/BioBlobs/o3erzike"
+  "baseline_esm2_static_ec_l3_structure": "xwang38438/BioBlobs/o3erzike",
+  "baseline_gvp_ec_l4_random": "xwang38438/BioBlobs/5vbeejtl",
+  "baseline_gvp_ec_l4_structure": "xwang38438/BioBlobs/h4epevvf",
+  "baseline_gearnet_ec_l4_random": "xwang38438/BioBlobs/z1yw0fe1",
+  "baseline_gearnet_ec_l4_structure": "xwang38438/BioBlobs/5pff9rah",
+  "baseline_esm2_static_ec_l4_random": "xwang38438/BioBlobs/6uity4vr",
+  "baseline_esm2_static_ec_l4_structure": "xwang38438/BioBlobs/gyedd2d2"
 }

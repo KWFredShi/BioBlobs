@@ -15,6 +15,7 @@ defaults:
 wandb:
   project_name: BioBlobs
   job_name: mil_experiment
+  job_type: mil_tune
   use_wandb: false
 
 # Hydra configuration
@@ -24,6 +25,10 @@ hydra:
   run:
     dir: ./outputs/_hydra/${now:%Y-%m-%d_%H-%M-%S}
   output_subdir: null
+
+# Override selected dataset defaults for a full MIL run
+datasets:
+  test_mode: false
 
 # Pooling not used with MIL (decoder handles it internally)
 pooling: null

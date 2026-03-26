@@ -1,0 +1,75 @@
+program: run_mil_sweep.py
+project: BioBlobs
+method: bayes
+command:
+- ${env}
+- ${interpreter}
+- ${program}
+- --config-name
+- config_mil
+- --compose-override
+- partitioners=bioblobs
+- --compose-override
+- encoders=gvp
+- --compose-override
+- datasets.split=random
+- --compose-override
+- datasets.ec_level=3
+- ${args_no_hyphens}
+metric:
+  name: best_val_acc
+  goal: maximize
+early_terminate:
+  type: hyperband
+  min_iter: 5
+  eta: 2
+run_cap: 12
+parameters:
+  training.epochs:
+    value: 40
+  training.use_cosine_schedule:
+    value: true
+  training.lr:
+    distribution: log_uniform_values
+    min: 0.0001
+    max: 0.003
+  training.weight_decay:
+    values:
+    - 0.0
+    - 1.0e-05
+    - 0.0001
+  training.warmup_epochs:
+    value: 5
+  training.batch_size:
+    values:
+    - 64
+    - 128
+  encoders.num_layers:
+    values:
+    - 2
+    - 3
+  encoders.drop_rate:
+    values:
+    - 0.0
+    - 0.1
+    - 0.2
+  decoders.dropout:
+    values:
+    - 0.0
+    - 0.1
+    - 0.2
+  partitioners.num_blobs_per_protein:
+    values:
+    - 3
+    - 5
+    - 8
+  partitioners.seed_radius:
+    values:
+    - 8.0
+    - 10.0
+    - 15.0
+  partitioners.proximity_bias:
+    values:
+    - 0.25
+    - 0.5
+    - 0.75
