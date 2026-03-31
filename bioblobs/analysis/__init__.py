@@ -25,6 +25,12 @@ from .posthoc_blob_interpretability import (
     load_posthoc_model,
     validate_ec_interpretability_config,
 )
+from .blob_robustness import (
+    BlobMatching,
+    hungarian_match_blobs,
+    compute_all_pairwise_metrics,
+    run_robustness_analysis,
+)
 
 __all__ = [
     'run_interpretability_analysis',
@@ -49,4 +55,8 @@ __all__ = [
     'example_dataset_analysis',
     'GlobalClusterAttention',
     'FeatureWiseGateFusion',
+    'BlobMatching',
+    'hungarian_match_blobs',
+    'compute_all_pairwise_metrics',
+    'run_robustness_analysis',
 ]

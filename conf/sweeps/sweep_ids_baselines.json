@@ -16,5 +16,9 @@
   "baseline_gearnet_ec_l4_random": "xwang38438/BioBlobs/z1yw0fe1",
   "baseline_gearnet_ec_l4_structure": "xwang38438/BioBlobs/5pff9rah",
   "baseline_esm2_static_ec_l4_random": "xwang38438/BioBlobs/6uity4vr",
-  "baseline_esm2_static_ec_l4_structure": "xwang38438/BioBlobs/gyedd2d2"
+  "baseline_esm2_static_ec_l4_structure": "xwang38438/BioBlobs/gyedd2d2",
+  "baseline_gvp_esm_ec_l3_random": "xwang38438/BioBlobs/aeq57m7n",
+  "baseline_gvp_esm_ec_l3_structure": "xwang38438/BioBlobs/kkznc15j",
+  "baseline_gearnet_esm_ec_l3_random": "xwang38438/BioBlobs/6s857hil",
+  "baseline_gearnet_esm_ec_l3_structure": "xwang38438/BioBlobs/964tidzr"
 }
