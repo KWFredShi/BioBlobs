@@ -10,5 +10,13 @@
   "mil_bioblobs_gearnet_ec_l4_random": "xwang38438/BioBlobs/fuid7vzw",
   "mil_bioblobs_gearnet_ec_l4_structure": "xwang38438/BioBlobs/mnnfb617",
   "mil_bioblobs_esm2_static_ec_l4_random": "xwang38438/BioBlobs/cht4fesc",
-  "mil_bioblobs_esm2_static_ec_l4_structure": "xwang38438/BioBlobs/c7k1bxdt"
+  "mil_bioblobs_esm2_static_ec_l4_structure": "xwang38438/BioBlobs/c7k1bxdt",
+  "mil_bioblobs_gvp_esm_ec_l3_random": "xwang38438/BioBlobs/tia786oj",
+  "mil_bioblobs_gvp_esm_ec_l3_structure": "xwang38438/BioBlobs/0u18i9lg",
+  "mil_bioblobs_gearnet_esm_ec_l3_random": "xwang38438/BioBlobs/or5d2p4b",
+  "mil_bioblobs_gearnet_esm_ec_l3_structure": "xwang38438/BioBlobs/ogwhnl2o",
+  "mil_bioblobs_gvp_esm_ec_l4_random": "xwang38438/BioBlobs/n8ucfscp",
+  "mil_bioblobs_gvp_esm_ec_l4_structure": "xwang38438/BioBlobs/p3gcqdqm",
+  "mil_bioblobs_gearnet_esm_ec_l4_random": "xwang38438/BioBlobs/8klkxqqq",
+  "mil_bioblobs_gearnet_esm_ec_l4_structure": "xwang38438/BioBlobs/05zm04iy"
 }

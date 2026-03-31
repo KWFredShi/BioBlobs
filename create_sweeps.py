@@ -81,7 +81,7 @@ _ENCODER_PARAMS: dict[str, dict[str, object]] = {
         # No num_layers or drop_rate — encoder is frozen/precomputed
     },
     "gvp_esm": {
-        "training.batch_size": {"values": [64, 128]},
+        "training.batch_size": {"values": [32, 64]},
         "encoders.num_layers": {"values": [2, 3]},
         "encoders.drop_rate": {"values": [0.0, 0.1, 0.2]},
         "encoders.precompute_missing": {"value": False},
@@ -107,7 +107,7 @@ _BASELINE_EXTRA_PARAMS: dict[str, object] = {
 
 _BIOBLOBS_EXTRA_PARAMS: dict[str, object] = {
     "decoders.dropout": {"values": [0.0, 0.1, 0.2]},
-    "partitioners.num_blobs_per_protein": {"values": [3, 5, 8]},
+    "partitioners.num_blobs_per_protein": {"values": [3, 5]},
     "partitioners.seed_radius": {"values": [8.0, 10.0, 15.0]},
     "partitioners.proximity_bias": {"values": [0.25, 0.5, 0.75]},
 }
