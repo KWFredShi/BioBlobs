@@ -2,14 +2,13 @@
 Hungarian matching of blob assignments across two seed exports.
 
 This module aligns blob indices between two independent model runs of the same
-protein so that downstream metrics (NMI, attention correlation, etc.) compare
+protein so that downstream metrics (e.g. top-1 attention agreement) compare
 the correct blob pairs.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
@@ -51,27 +50,6 @@ def build_soft_assignment_matrix(export: dict) -> np.ndarray:
     if len(active_indices) == 0:
         return np.empty((full_matrix.shape[0], 0), dtype=np.float64)
     return full_matrix[:, active_indices]
-
-
-def build_hard_partition_vector(export: dict) -> np.ndarray:
-    """Convert hard blob assignments to 0-indexed local labels.
-
-    Maps each valid residue to a local blob label in {0, ..., K_active-1}
-    using ``hard_blob_index_per_valid_residue`` and ``active_blob_indices``.
-    Residues with blob index -1 (unassigned) keep label -1.
-
-    Returns:
-        np.ndarray of shape (N_valid,), dtype int.
-    """
-    raw = np.asarray(export["hard_blob_index_per_valid_residue"], dtype=np.int64)
-    active_indices = export["active_blob_indices"]
-    global_to_local = {int(g): loc for loc, g in enumerate(active_indices)}
-
-    labels = np.full_like(raw, -1)
-    for i, blob_idx in enumerate(raw):
-        if int(blob_idx) in global_to_local:
-            labels[i] = global_to_local[int(blob_idx)]
-    return labels
 
 
 def _build_overlap_cost_matrix(

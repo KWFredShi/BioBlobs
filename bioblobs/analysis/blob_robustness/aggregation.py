@@ -186,8 +186,9 @@ def aggregate_pairwise_metrics(
         }
 
     numeric_cols = per_protein_df.select_dtypes(include=[np.number]).columns.tolist()
-    # Exclude columns that are identifiers rather than metrics
-    exclude = {"pred_label_a", "pred_label_b", "true_label_index"}
+    # Exclude columns that are identifiers/metadata rather than metrics
+    exclude = {"pred_label_a", "pred_label_b", "true_label_index",
+               "confidence_a", "confidence_b", "confidence_diff"}
     metric_cols = [c for c in numeric_cols if c not in exclude]
 
     def _summarize(df: pd.DataFrame) -> Dict[str, Dict[str, float]]:
