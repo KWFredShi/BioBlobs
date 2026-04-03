@@ -92,7 +92,7 @@ def _run_exports(seeds: list[dict], output_dir: Path, split: str, device: str) -
             splits=[split],
             output_dir=str(export_dir),
             device=device,
-            browser_sample_size=1,
+            browser_sample_size=999999,
         )
         export_dirs.append(str(export_dir))
 
