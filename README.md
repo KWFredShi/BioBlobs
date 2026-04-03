@@ -257,6 +257,37 @@ So it is not encoder-agnostic in the fully abstract sense of "works with any
 encoder automatically". It is agnostic to encoder internals, but it is still
 coordinate-dependent because locality is computed from `batch_data.x`.
 
+### Blob Robustness Analysis & Browser
+
+Run robustness analysis to compare blob assignments across seeds and export per-protein 3D viewers:
+
+```bash
+# Run robustness for one encoder (exports + metrics)
+python bioblobs/analysis/run_blob_robustness.py \
+  --seed-eval-dir outputs/mil/ec_l3/random/esm2_static/bioblobs/seed_eval/best_of_<SWEEP_ID> \
+  --split val \
+  --output-dir outputs/analysis/robustness/ec_l3_random_esm2_static_bioblobs
+
+# Run all encoders for EC Level 3
+bash analysis/run_robustness_ec_l3.sh
+```
+
+Browse per-protein blob visualizations (interactive 3Dmol.js viewer):
+
+```bash
+python -m http.server 8000 \
+  --directory outputs/analysis/robustness/ec_l3_random_esm2_static_bioblobs/exports/seed_0/browser
+# Open http://localhost:8000
+```
+
+Plot summary figures across encoders:
+
+```bash
+python analysis/figures/plot_robustness.py --ec-level 3 --split random
+# Or all combinations:
+bash analysis/plot_all_robustness.sh
+```
+
 ### M-CSA Catalytic Site Browser
 
 The M-CSA browser fetches all entries from the [Mechanism and Catalytic Site Atlas](https://www.ebi.ac.uk/thornton-srv/m-csa/), downloads the corresponding PDB structures from RCSB, and builds a static HTML viewer where you can browse enzyme entries, inspect 3D structures, and explore manually curated catalytic residues highlighted in the viewer.
