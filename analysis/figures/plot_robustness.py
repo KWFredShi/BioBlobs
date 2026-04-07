@@ -216,7 +216,7 @@ def plot_pred_agree_vs_jaccard(df, kappas, encoder_order, ec_level, split):
     ax_b.set_xticklabels(encoder_order, fontsize=10)
     ax_b.set_ylabel("Composite Jaccard (top-3 blobs)", fontsize=11)
     ax_b.set_title(
-        "B. Blob spatial consistency by prediction agreement",
+        "B. Top-3 blob spatial consistency by prediction agreement",
         fontsize=12, fontweight="bold", loc="left",
     )
     ax_b.set_ylim(-0.25, 1.2)
