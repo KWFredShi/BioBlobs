@@ -7,12 +7,56 @@ import time
 from ..modules.encoders.config import resolve_encoder_name
 from .proteinshake.adapter import load_prepared_structures
 from .task_dataset import TaskDataset
+from .bucket_sampler import LengthBucketBatchSampler
 
 
-def create_dataloader(dataset, batch_size=128, num_workers=1, shuffle=True):
-    logger.info(
-        f"Creating dataloader with batch_size={batch_size}, num_workers={num_workers}, shuffle={shuffle}"
+def _loader_cfg_value(loader_cfg, key: str, default):
+    if loader_cfg is None:
+        return default
+    if hasattr(loader_cfg, "get"):
+        return loader_cfg.get(key, default)
+    return getattr(loader_cfg, key, default)
+
+
+def create_dataloader(
+    dataset,
+    batch_size=128,
+    num_workers=1,
+    shuffle=True,
+    *,
+    loader_cfg=None,
+):
+    bucket_by_size = bool(_loader_cfg_value(loader_cfg, "bucket_by_size", False))
+    bucket_shuffle_batches = bool(
+        _loader_cfg_value(loader_cfg, "bucket_shuffle_batches", True)
     )
+    bucket_drop_last = bool(_loader_cfg_value(loader_cfg, "bucket_drop_last", False))
+    bucket_seed = int(_loader_cfg_value(loader_cfg, "bucket_seed", 0))
+    logger.info(
+        "Creating dataloader with batch_size={}, num_workers={}, shuffle={}, bucket_by_size={}",
+        batch_size,
+        num_workers,
+        shuffle,
+        bucket_by_size,
+    )
+    if bucket_by_size:
+        node_counts = getattr(dataset, "node_counts", None)
+        if node_counts is not None and len(node_counts) > 0:
+            batch_sampler = LengthBucketBatchSampler(
+                node_counts,
+                batch_size,
+                shuffle=shuffle and bucket_shuffle_batches,
+                drop_last=bucket_drop_last,
+                seed=bucket_seed,
+            )
+            return DataLoader(
+                dataset,
+                num_workers=num_workers,
+                batch_sampler=batch_sampler,
+            )
+        logger.warning(
+            "Requested bucket_by_size, but dataset has no node_counts. Falling back to standard batching."
+        )
     return DataLoader(
         dataset,
         num_workers=num_workers,

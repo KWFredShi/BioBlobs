@@ -1,6 +1,10 @@
 batch_size: 128
 num_workers: 16
 seed: 42
+bucket_by_size: false
+bucket_shuffle_batches: true
+bucket_drop_last: false
+bucket_seed: ${.seed}
 epochs: 100
 lr: 1e-3
 weight_decay: 0.0

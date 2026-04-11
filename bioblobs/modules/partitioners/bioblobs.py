@@ -61,6 +61,7 @@ class BioBlobsPartitioner(BasePartitioner):
         self.eps = eps
 
         self.seed_selector = nn.Sequential(
+            nn.LayerNorm(input_dim),
             nn.Linear(input_dim, seed_hidden_dim),
             nn.ReLU(inplace=True),
             nn.Dropout(0.1),
@@ -232,9 +233,17 @@ class BioBlobsPartitioner(BasePartitioner):
             "bkh,bnh->bkn", seed_queries, node_keys
         ) / math.sqrt(float(self.attn_dim))
 
-        distances = torch.norm(
-            hard_seed_coords.unsqueeze(2) - dense_coords.unsqueeze(1),
-            dim=-1,
+        # Keep invalid nodes inert under the validity mask while avoiding the
+        # broadcasted [B, K, N, 3] subtraction intermediate.
+        masked_dense_coords = torch.where(
+            valid_mask.unsqueeze(-1),
+            dense_coords,
+            torch.zeros_like(dense_coords),
+        )
+        distances = torch.cdist(
+            hard_seed_coords,
+            masked_dense_coords,
+            compute_mode="use_mm_for_euclid_dist",
         )
         candidate_mask = (
             valid_mask.unsqueeze(1)

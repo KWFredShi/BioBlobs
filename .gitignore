@@ -27,3 +27,4 @@ __pycache__
 !/docs/VenusX_Targets_and_Splits.md
 /mcsa_out
 /visualization
+.codex

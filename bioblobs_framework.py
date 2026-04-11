@@ -21,6 +21,7 @@ DEFAULT_MIL_DECODER_CFG = {
     "_target_": MIL_DECODER_TARGET,
     "dropout": 0.1,
     "return_attention": True,
+    "return_instance_predictions": False,
     "num_blobs_per_protein": None,
 }
 DEFAULT_MLP_DECODER_CFG = {

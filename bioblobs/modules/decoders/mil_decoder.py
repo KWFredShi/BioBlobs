@@ -196,9 +196,52 @@ class AttentionMILHead(nn.Module):
         nn.init.xavier_uniform_(self.classifier[1].weight)
         nn.init.zeros_(self.classifier[1].bias)
 
+    def _compute_instance_features(
+        self,
+        blob_embeddings: torch.Tensor,
+        mask: torch.Tensor,
+    ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        """Build per-blob features used by both bag prediction and post-hoc blob scoring."""
+        instance_features = self.instance_scorer(blob_embeddings)  # [B, K, D]
+        instance_features = F.relu(instance_features)
+        instance_features = self.dropout(instance_features)
+
+        blob_corr = None
+        if self.use_blob_interaction:
+            instance_features, blob_corr = self.blob_interaction(instance_features, mask)
+
+        return instance_features, blob_corr
+
+    def _classify_instance_features(
+        self,
+        instance_features: torch.Tensor,
+        mask: torch.Tensor,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Project per-blob features into class logits/probabilities for analysis."""
+        B, K, D = instance_features.shape
+        flat_features = instance_features.reshape(B * K, D)
+        flat_logits = self.classifier(flat_features)
+        instance_logits = flat_logits.reshape(B, K, self.num_classes)
+        instance_probabilities = F.softmax(instance_logits, dim=-1)
+
+        valid_mask = mask.unsqueeze(-1).float()
+        instance_logits = instance_logits * valid_mask
+        instance_probabilities = instance_probabilities * valid_mask
+        return instance_logits, instance_probabilities
+
     def forward(
-        self, blob_embeddings: torch.Tensor, mask: torch.Tensor
-    ) -> Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
+        self,
+        blob_embeddings: torch.Tensor,
+        mask: torch.Tensor,
+        *,
+        return_instance_predictions: bool = False,
+    ) -> Tuple[
+        torch.Tensor,
+        torch.Tensor,
+        Optional[torch.Tensor],
+        Optional[torch.Tensor],
+        Optional[torch.Tensor],
+    ]:
         """
         Forward pass through MIL head.
 
@@ -210,18 +253,13 @@ class AttentionMILHead(nn.Module):
             logits: [B, num_classes] class predictions
             attention_weights: [B, K] normalized importance scores (sum to 1)
             blob_corr: [B, K, K] pairwise blob correlation, or None
+            instance_logits: [B, K, C] per-blob logits, or None
+            instance_probabilities: [B, K, C] per-blob probabilities, or None
         """
-        B, K, D = blob_embeddings.shape
-
         # Step 1: Instance scoring φ(b_k) → [B, K, D]
-        instance_features = self.instance_scorer(blob_embeddings)  # [B, K, D]
-        instance_features = F.relu(instance_features)
-        instance_features = self.dropout(instance_features)
-
-        # Step 2 (optional): Inter-blob self-attention
-        blob_corr = None
-        if self.use_blob_interaction:
-            instance_features, blob_corr = self.blob_interaction(instance_features, mask)
+        instance_features, blob_corr = self._compute_instance_features(
+            blob_embeddings, mask
+        )
 
         # Step 3: Compute attention logits a(b_k) → [B, K, 1]
         attention_logits = self.attention_gate(blob_embeddings)  # [B, K, 1]
@@ -247,8 +285,21 @@ class AttentionMILHead(nn.Module):
 
         # Step 7: Classification
         logits = self.classifier(bag_representation)  # [B, num_classes]
+        instance_logits = None
+        instance_probabilities = None
+        if return_instance_predictions:
+            instance_logits, instance_probabilities = self._classify_instance_features(
+                instance_features,
+                mask,
+            )
 
-        return logits, attention_weights, blob_corr
+        return (
+            logits,
+            attention_weights,
+            blob_corr,
+            instance_logits,
+            instance_probabilities,
+        )
 
     def _apply_mask(self, scores: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
         """Apply mask to attention scores by setting invalid positions to -inf."""
@@ -277,20 +328,8 @@ class AttentionMILHead(nn.Module):
             instance_logits: [B, K, C] per-blob class logits
             instance_probabilities: [B, K, C] per-blob class probabilities
         """
-        B, K, D = blob_embeddings.shape
-        instance_features = self.instance_scorer(blob_embeddings)
-        instance_features = F.relu(instance_features)
-
-        flat_features = instance_features.reshape(B * K, D)
-        flat_logits = self.classifier(flat_features)
-        instance_logits = flat_logits.reshape(B, K, self.num_classes)
-        instance_probabilities = F.softmax(instance_logits, dim=-1)
-
-        valid_mask = mask.unsqueeze(-1).float()
-        instance_logits = instance_logits * valid_mask
-        instance_probabilities = instance_probabilities * valid_mask
-
-        return instance_logits, instance_probabilities
+        instance_features, _ = self._compute_instance_features(blob_embeddings, mask)
+        return self._classify_instance_features(instance_features, mask)
 
 
 class MILDecoder(nn.Module):
@@ -323,6 +362,7 @@ class MILDecoder(nn.Module):
         num_classes: int,
         dropout: float = 0.1,
         return_attention: bool = True,
+        return_instance_predictions: bool = False,
         num_blobs_per_protein: Optional[int] = None,
         use_blob_interaction: bool = False,
     ):
@@ -332,6 +372,7 @@ class MILDecoder(nn.Module):
         self.embedding_dim = input_dim  # Alias for compatibility
         self.num_classes = num_classes
         self.return_attention = return_attention
+        self.return_instance_predictions = return_instance_predictions
         self.num_blobs_per_protein = num_blobs_per_protein
 
         # Core MIL head
@@ -370,29 +411,56 @@ class MILDecoder(nn.Module):
             mask = seed_valid_per_graph
 
         # Forward through MIL head
-        logits, attention_weights, blob_corr = self.mil_head(padded_features, mask)
-        instance_logits, instance_probabilities = (
-            self.mil_head.get_instance_predictions(padded_features, mask)
+        (
+            logits,
+            attention_weights,
+            blob_corr,
+            instance_logits,
+            instance_probabilities,
+        ) = self.mil_head(
+            padded_features,
+            mask,
+            return_instance_predictions=self.return_instance_predictions,
         )
 
         # Package auxiliary outputs
         extra = {}
+        if self.return_attention or self.return_instance_predictions:
+            extra['blob_mask'] = mask
+            # Store blob counts per protein for analysis
+            if seed_valid_per_graph is not None:
+                num_blobs = seed_valid_per_graph.sum(dim=-1)
+            else:
+                batch_size = int(blob_batch.max().item()) + 1
+                num_blobs = torch.bincount(
+                    blob_batch, minlength=batch_size
+                )
+            extra['num_blobs_per_protein'] = num_blobs
         if self.return_attention:
             extra['attention_weights'] = attention_weights
-            extra['blob_mask'] = mask
-            extra['instance_logits'] = instance_logits
-            extra['instance_probabilities'] = instance_probabilities
             if blob_corr is not None:
                 extra['blob_correlation'] = blob_corr  # [B, K, K]
-            # Store blob counts per protein for analysis
-            batch_size = blob_batch.max().item() + 1
-            num_blobs = torch.tensor(
-                [(blob_batch == i).sum().item() for i in range(batch_size)],
-                device=blob_features.device
-            )
-            extra['num_blobs_per_protein'] = num_blobs
+        if self.return_instance_predictions:
+            extra['instance_logits'] = instance_logits
+            extra['instance_probabilities'] = instance_probabilities
 
         return logits, extra
+
+    def _has_regular_blob_layout(
+        self,
+        blob_batch: torch.Tensor,
+        batch_size: int,
+        num_blobs_per_protein: int,
+    ) -> bool:
+        """Check whether blobs are already laid out as [B * K] in graph-major order."""
+        expected_total_blobs = batch_size * num_blobs_per_protein
+        if blob_batch.numel() != expected_total_blobs:
+            return False
+
+        expected_batch = torch.arange(
+            batch_size, device=blob_batch.device, dtype=blob_batch.dtype
+        ).repeat_interleave(num_blobs_per_protein)
+        return torch.equal(blob_batch, expected_batch)
 
     def _prepare_mil_batch(
         self,
@@ -417,33 +485,49 @@ class MILDecoder(nn.Module):
             mask: [B, max_K] boolean mask (True = valid, False = padding)
         """
         device = blob_features.device
-        batch_size = blob_batch.max().item() + 1
-
-        # Count blobs per protein
-        num_blobs = [
-            (blob_batch == i).sum().item() for i in range(batch_size)
-        ]
+        batch_size = int(blob_batch.max().item()) + 1
+        num_blobs = torch.bincount(blob_batch, minlength=batch_size)
 
         # Determine max blobs
         if num_blobs_per_protein is None:
-            num_blobs_per_protein = max(num_blobs)
+            num_blobs_per_protein = int(num_blobs.max().item())
 
         D = blob_features.shape[-1]
 
+        if self._has_regular_blob_layout(
+            blob_batch, batch_size, num_blobs_per_protein
+        ):
+            padded = blob_features.reshape(batch_size, num_blobs_per_protein, D)
+            mask = torch.ones(
+                batch_size,
+                num_blobs_per_protein,
+                dtype=torch.bool,
+                device=device,
+            )
+            return padded, mask
+
+        sort_idx = torch.argsort(blob_batch, stable=True)
+        sorted_batch = blob_batch[sort_idx]
+        sorted_features = blob_features[sort_idx]
+        start_offsets = num_blobs.cumsum(dim=0) - num_blobs
+        local_positions = (
+            torch.arange(sorted_batch.numel(), device=device)
+            - start_offsets[sorted_batch]
+        )
+
         # Initialize padded tensor and mask
         padded = torch.zeros(batch_size, num_blobs_per_protein, D, device=device)
-        mask = torch.zeros(batch_size, num_blobs_per_protein, dtype=torch.bool, device=device)
+        max_positions = torch.arange(
+            num_blobs_per_protein, device=device
+        ).unsqueeze(0)
+        clipped_counts = num_blobs.clamp(max=num_blobs_per_protein).unsqueeze(1)
+        mask = max_positions < clipped_counts
 
-        # Fill in blob features for each protein
-        for i in range(batch_size):
-            blob_idx = (blob_batch == i).nonzero(as_tuple=True)[0]
-            n = len(blob_idx)
-
-            # Clip if exceeds num_blobs_per_protein (shouldn't happen if None)
-            n = min(n, num_blobs_per_protein)
-
-            padded[i, :n] = blob_features[blob_idx[:n]]
-            mask[i, :n] = True
+        valid_positions = local_positions < num_blobs_per_protein
+        padded[
+            sorted_batch[valid_positions],
+            local_positions[valid_positions],
+        ] = sorted_features[valid_positions]
 
         return padded, mask
 
@@ -457,6 +541,7 @@ def create_mil_decoder(
     num_classes: int,
     dropout: float = 0.1,
     return_attention: bool = True,
+    return_instance_predictions: bool = False,
 ) -> MILDecoder:
     """
     Factory function to create MIL decoder with standard settings.
@@ -466,6 +551,7 @@ def create_mil_decoder(
         num_classes: Number of output classes
         dropout: Dropout rate
         return_attention: Return attention weights for analysis
+        return_instance_predictions: Return per-blob predictions for analysis
     
     Returns:
         Initialized MILDecoder instance
@@ -475,4 +561,5 @@ def create_mil_decoder(
         num_classes=num_classes,
         dropout=dropout,
         return_attention=return_attention,
+        return_instance_predictions=return_instance_predictions,
     )

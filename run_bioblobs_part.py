@@ -51,7 +51,11 @@ def main(cfg: DictConfig):
 
     # Create dataloaders
     train_loader = create_dataloader(
-        train_dataset, cfg.training.batch_size, cfg.training.num_workers, shuffle=False
+        train_dataset,
+        cfg.training.batch_size,
+        cfg.training.num_workers,
+        shuffle=False,
+        loader_cfg=cfg.training,
     )
 
     # Create framework

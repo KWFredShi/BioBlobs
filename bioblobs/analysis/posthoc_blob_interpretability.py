@@ -108,6 +108,7 @@ def load_posthoc_model(
     cfg = load_composed_config(config_path)
     cfg.partitioners.emit_interpretability = True
     cfg.decoders.return_attention = True
+    cfg.decoders.return_instance_predictions = True
 
     device_obj = resolve_device(device)
     lightning_module = BioBlobsLightningModule(cfg, num_classes)
@@ -742,6 +743,7 @@ def export_dataset_interpretability(
             cfg.training.batch_size,
             cfg.training.num_workers,
             shuffle=False,
+            loader_cfg=cfg.training,
         )
         summary["splits"][split] = _export_loader(
             model=model,

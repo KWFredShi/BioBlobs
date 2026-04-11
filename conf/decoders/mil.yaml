@@ -15,6 +15,10 @@ dropout: 0.1
 # Return attention weights for interpretability analysis
 return_attention: true
 
+# Return per-blob class logits/probabilities.
+# Keep this off for normal training; post-hoc interpretability enables it explicitly.
+return_instance_predictions: false
+
 # Number of blobs per protein (null = auto-detect from batch)
 num_blobs_per_protein: null
 

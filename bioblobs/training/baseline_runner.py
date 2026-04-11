@@ -304,18 +304,21 @@ def run_baseline_experiment(
         cfg.training.batch_size,
         cfg.training.num_workers,
         shuffle=True,
+        loader_cfg=cfg.training,
     )
     val_loader = create_dataloader(
         val_dataset,
         cfg.training.batch_size,
         cfg.training.num_workers,
         shuffle=False,
+        loader_cfg=cfg.training,
     )
     test_loader = create_dataloader(
         test_dataset,
         cfg.training.batch_size,
         cfg.training.num_workers,
         shuffle=False,
+        loader_cfg=cfg.training,
     )
 
     lightning_module = BioBlobsLightningModule(cfg, num_classes)
