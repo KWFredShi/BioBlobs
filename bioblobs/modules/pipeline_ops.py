@@ -99,25 +99,31 @@ class DecoderOp:
     def __init__(self, decoder):
         """
         Args:
-            decoder: BaseDecoder instance (or MILDecoder)
+            decoder: BaseDecoder instance, MILDecoder, or InstanceMILDecoder
         """
         self.decoder = decoder
         self.is_mil = self._check_if_mil(decoder)
-    
+        self.is_instance_mil = self._check_if_instance_mil(decoder)
+
     def __call__(self, batch_data, extra):
         """
         Execute decoder operation.
-        
+
         Args:
             batch_data: Batch object with graph_features (standard)
-                       OR blob_features + blob_batch (MIL decoder)
+                       OR blob_features + blob_batch (MIL / instance MIL decoder)
             extra: Dict for auxiliary outputs
-            
+
         Returns:
-            logits: Classification logits [batch_size, num_classes]
-            extra: Updated with MIL-specific outputs if applicable
+            output: Classification logits [B, C] or protein_class [B]
+            extra: Updated with decoder-specific outputs
         """
-        if self.is_mil:
+        if self.is_instance_mil:
+            # Instance-level MIL: blob features → per-blob classify → max
+            protein_class, mil_extra = self.decoder(batch_data)
+            extra.update(mil_extra)
+            return protein_class, extra
+        elif self.is_mil:
             # MIL decoder handles blob features directly
             # It expects batch_data.blob_features and batch_data.blob_batch
             logits, mil_extra = self.decoder(batch_data)
@@ -126,13 +132,18 @@ class DecoderOp:
             # Standard decoder expects pooled graph features
             graph_features = batch_data.graph_features
             logits = self.decoder(graph_features)
-        
+
         return logits, extra
-    
+
     def _check_if_mil(self, decoder):
         """Check if decoder is MIL-based."""
         from bioblobs.modules.decoders.mil_decoder import MILDecoder
         return isinstance(decoder, MILDecoder)
+
+    def _check_if_instance_mil(self, decoder):
+        """Check if decoder is instance-level MIL."""
+        from bioblobs.modules.decoders.instance_mil_decoder import InstanceMILDecoder
+        return isinstance(decoder, InstanceMILDecoder)
 
 
 class PartitionerOp:
@@ -192,6 +203,12 @@ class PartitionerOp:
             ):
                 partitioner_info.update(batch_data.partitioner_interpretability)
             extra['partitioner_info'] = partitioner_info
+
+        # Expose dense seed_logits + valid_mask for joint-pretraining aux losses.
+        if hasattr(batch_data, 'partitioner_seed_logits_dense'):
+            extra['seed_logits_dense'] = batch_data.partitioner_seed_logits_dense
+        if hasattr(batch_data, 'partitioner_valid_mask_dense'):
+            extra['valid_mask_dense'] = batch_data.partitioner_valid_mask_dense
 
         if hasattr(batch_data, 'partitioner_loss'):
             extra['partitioner_loss'] = batch_data.partitioner_loss

@@ -28,3 +28,4 @@ __pycache__
 /mcsa_out
 /visualization
 .codex
+pretrained/

@@ -16,6 +16,7 @@ from bioblobs.modules.encoders.config import resolve_encoder_name, sanitize_enco
 from bioblobs.modules.pipeline_ops import EncoderOp, PoolingOp, DecoderOp, PartitionerOp, CodebookOp
 
 MIL_DECODER_TARGET = "bioblobs.modules.decoders.mil_decoder.MILDecoder"
+INSTANCE_MIL_DECODER_TARGET = "bioblobs.modules.decoders.instance_mil_decoder.InstanceMILDecoder"
 MLP_DECODER_TARGET = "bioblobs.modules.decoders.mlp_decoder.MLPDecoder"
 DEFAULT_MIL_DECODER_CFG = {
     "_target_": MIL_DECODER_TARGET,
@@ -68,18 +69,49 @@ class BioBlobsFramework(nn.Module):
         self.codebook = self._build_codebook(cfg.codebooks)
         self.decoder_selection_note = None
         self.decoder = self._build_decoder(cfg.decoders, num_classes)
-        
+
+        # Load pretrained encoder weights if partitioner has a pretrain checkpoint
+        self._maybe_load_pretrained_encoder(cfg.partitioners)
+
         # Store configuration
         self.task_problem_type = cfg.get("tasks", {}).get("problem_type", "multi_class")
         self.pooling = cfg.get('pooling', 'mean')
         self.num_classes = num_classes
-        
+
         # Build processing pipeline
         self.pipeline = self._build_pipeline()
-        
+
         # Print pipeline info
         self._print_pipeline_info()
     
+    def _maybe_load_pretrained_encoder(self, partitioner_cfg):
+        """
+        Load pretrained encoder + partitioner (+ optional decoder) weights
+        if a pretrain checkpoint is specified.
+
+        Decoder is only loaded if the checkpoint's num_classes matches the
+        downstream num_classes; otherwise it's silently skipped.
+        """
+        ckpt_path = partitioner_cfg.get("pretrain_checkpoint", None)
+        if not ckpt_path:
+            return
+        ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+        if "encoder" in ckpt:
+            self.encoder.load_state_dict(ckpt["encoder"], strict=False)
+            print(f"  Loaded pretrained encoder from {ckpt_path}")
+        if "partitioner" in ckpt and self.partitioner is not None:
+            try:
+                self.partitioner.load_state_dict(ckpt["partitioner"], strict=False)
+                print(f"  Loaded pretrained partitioner from {ckpt_path}")
+            except Exception as exc:
+                print(f"  Skipped pretrained partitioner load: {exc}")
+        if "decoder" in ckpt:
+            try:
+                self.decoder.load_state_dict(ckpt["decoder"], strict=True)
+                print(f"  Loaded pretrained decoder from {ckpt_path}")
+            except Exception as exc:
+                print(f"  Skipped pretrained decoder load (probably num_classes mismatch): {exc}")
+
     def _build_partitioner(self, cfg):
         """
         Build partitioner if enabled, else return None.
@@ -128,10 +160,11 @@ class BioBlobsFramework(nn.Module):
         Resolve decoder configuration based on the active pipeline.
 
         Decoder family is determined by whether the partitioner is enabled:
-        partitioner on -> MIL, partitioner off -> MLP.
+        partitioner on -> MIL (or instance MIL), partitioner off -> MLP.
+        If the user explicitly selects instance_mil, respect that choice.
         """
         if self.partitioner is not None:
-            if self._decoder_cfg_is_mil(cfg):
+            if self._decoder_cfg_is_mil(cfg) or self._decoder_cfg_is_instance_mil(cfg):
                 return cfg
             self.decoder_selection_note = (
                 "Partitioner enabled; overriding decoder selection to MILDecoder."
@@ -149,6 +182,10 @@ class BioBlobsFramework(nn.Module):
     def _decoder_cfg_is_mil(self, cfg) -> bool:
         """Check whether the decoder config targets the MIL decoder."""
         return cfg.get("_target_", "") == MIL_DECODER_TARGET
+
+    def _decoder_cfg_is_instance_mil(self, cfg) -> bool:
+        """Check whether the decoder config targets the instance-level MIL decoder."""
+        return cfg.get("_target_", "") == INSTANCE_MIL_DECODER_TARGET
 
     def _decoder_cfg_is_mlp(self, cfg) -> bool:
         """Check whether the decoder config targets the baseline MLP decoder."""
@@ -204,9 +241,15 @@ class BioBlobsFramework(nn.Module):
         return pipeline
     
     def _is_mil_decoder(self) -> bool:
-        """Check if decoder is MIL-based."""
+        """Check if decoder is MIL-based (embedding-level or instance-level)."""
         from bioblobs.modules.decoders.mil_decoder import MILDecoder
-        return isinstance(self.decoder, MILDecoder)
+        from bioblobs.modules.decoders.instance_mil_decoder import InstanceMILDecoder
+        return isinstance(self.decoder, (MILDecoder, InstanceMILDecoder))
+
+    def _is_instance_mil_decoder(self) -> bool:
+        """Check if decoder is instance-level MIL."""
+        from bioblobs.modules.decoders.instance_mil_decoder import InstanceMILDecoder
+        return isinstance(self.decoder, InstanceMILDecoder)
     
     def _print_pipeline_info(self):
         """Print pipeline configuration for debugging."""
@@ -228,7 +271,10 @@ class BioBlobsFramework(nn.Module):
             print("Codebook: Disabled")
         
         # Check if MIL decoder
-        if self._is_mil_decoder():
+        if self._is_instance_mil_decoder():
+            print("Decoder: Instance-Level MIL")
+            print(f"  - Per-blob classify → Gumbel-Softmax → max class number")
+        elif self._is_mil_decoder():
             print("Decoder: MIL (Multiple Instance Learning)")
             print(f"  - Combines attention-based pooling + classification")
         else:

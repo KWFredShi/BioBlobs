@@ -16,3 +16,4 @@ membership_tau_min: 0.25               # minimum temperature floor for membershi
 membership_tau_decay: 0.95             # per-epoch multiplicative decay for membership temperature
 membership_sparsity: 1.0e-4            # L1 weight on soft memberships to encourage sparsity
 emit_interpretability: false           # attach per-graph assignment provenance for interpretability consumers
+pretrain_checkpoint: null              # path to pretrained seed selector checkpoint (null = random init)

@@ -1,0 +1,47 @@
+# Joint pretraining: full BioBlobs pipeline + residue alignment aux loss
+# on 10% pooled VenusX subset (across all 5 categories).
+
+defaults:
+  - datasets: venusx_site_fragment
+  - encoders: gvp
+  - partitioners: bioblobs
+  - codebooks: none
+  - decoders: mil
+  - training: baseline
+  - tasks: multi-class
+  - _self_
+
+datasets:
+  data_dir: /home/shik2/BioBlobs/data
+  split_strategy: MF50
+  test_mode: false
+  encoder: gvp
+  edge_types: eps_8
+
+# Pooling settings (pretrain script reads these)
+pretrain:
+  seed: 42
+  split_seed: 42
+  targets: [Act, BindI, Evo, Motif]
+  pretrain_fraction: 0.1
+  epochs: 40
+  lr: 0.0003
+  weight_decay: 0.0001
+  use_cosine_schedule: true
+  patience: 15
+  batch_size: 64
+  num_seeds: 5  # should match partitioners.num_blobs_per_protein
+  lambda_align: 0.5
+  lambda_spread: 0.1
+  spread_margin: 8.0
+  checkpoint_path: ./pretrained/joint_pooled.pt
+
+# Pooling not used at framework level (handled inside MIL decoder)
+pooling: null
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ./outputs/pretrain_joint/${now:%Y-%m-%d_%H-%M-%S}
+  output_subdir: null

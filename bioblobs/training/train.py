@@ -121,8 +121,13 @@ class BioBlobsLightningModule(pl.LightningModule):
 
         self.has_partitioner = cfg.partitioners.get("enabled", False)
         self.has_codebook = cfg.codebooks.get("enabled", False)
+        self.is_instance_mil = self.model._is_instance_mil_decoder()
 
-        if self.problem_type == "multi_label":
+        if self.is_instance_mil:
+            self.criterion = nn.MSELoss()
+            self.loss_metric_name = "mse_loss"
+            self.fmax_metric = None
+        elif self.problem_type == "multi_label":
             self.criterion = nn.BCEWithLogitsLoss()
             self.loss_metric_name = "bce_loss"
             self.fmax_metric = FMaxMetric()
@@ -137,42 +142,69 @@ class BioBlobsLightningModule(pl.LightningModule):
     def forward(self, batch):
         return self.model(batch)
 
-    def training_step(self, batch, batch_idx):
-        logits, extra = self(batch)
-        labels = _prepare_labels(
-            batch.y,
-            logits,
-            problem_type=self.problem_type,
-            num_classes=self.num_classes,
-        )
+    def _shared_step(self, batch, split: str):
+        """Shared logic for train/val/test steps."""
+        output, extra = self(batch)
 
-        task_loss = self._compute_task_loss(logits, labels)
+        if self.is_instance_mil:
+            # output is protein_class [B] (continuous scalar ≈ class index)
+            target = batch.y.view(-1).float()
+            task_loss = self.criterion(output, target)
+            batch_size = output.size(0)
+            # Convert scalar predictions to class-index logits for metrics
+            pred_class = output.detach().round().clamp(0, self.num_classes - 1).long()
+            # Build one-hot logits so epoch metrics (which expect logits) still work
+            fake_logits = torch.zeros(
+                batch_size, self.num_classes, device=output.device
+            )
+            fake_logits.scatter_(1, pred_class.unsqueeze(1), 1.0)
+            accumulate_logits = fake_logits
+            accumulate_labels = target.long()
+        else:
+            labels = _prepare_labels(
+                batch.y, output,
+                problem_type=self.problem_type,
+                num_classes=self.num_classes,
+            )
+            task_loss = self._compute_task_loss(output, labels)
+            batch_size = output.size(0)
+            accumulate_logits = output
+            accumulate_labels = labels
+
         loss = task_loss
+
+        # Add partitioner loss
         if self.has_partitioner:
             partitioner_loss = self._compute_partitioner_loss(extra)
             if partitioner_loss is not None:
                 loss = loss + partitioner_loss
 
-        batch_size = logits.size(0)
+        # Add entropy loss from instance MIL decoder
+        if self.is_instance_mil and "entropy_loss" in extra:
+            loss = loss + extra["entropy_loss"]
+            self.log(
+                f"{split}_entropy_loss",
+                extra["entropy_loss"],
+                on_step=(split == "train"),
+                on_epoch=True,
+                batch_size=batch_size,
+            )
+
+        # Logging
+        on_step = (split == "train")
+        prog_bar = (split != "test")
+        self.log(f"{split}_loss", loss, on_step=on_step, on_epoch=True, batch_size=batch_size, prog_bar=prog_bar)
         self.log(
-            "train_loss",
-            loss,
-            on_step=True,
-            on_epoch=True,
-            batch_size=batch_size,
-            prog_bar=True,
-        )
-        self.log(
-            f"train_{self.loss_metric_name}",
-            task_loss,
-            on_step=True,
-            on_epoch=True,
-            batch_size=batch_size,
+            f"{split}_{self.loss_metric_name}", task_loss,
+            on_step=on_step, on_epoch=True, batch_size=batch_size,
         )
 
-        self._accumulate_epoch_outputs("train", logits, labels)
-        self._log_partitioner_metrics("train", extra, batch_size=batch_size)
+        self._accumulate_epoch_outputs(split, accumulate_logits, accumulate_labels)
+        self._log_partitioner_metrics(split, extra, batch_size=batch_size)
         return loss
+
+    def training_step(self, batch, batch_idx):
+        return self._shared_step(batch, "train")
 
     def on_train_epoch_start(self) -> None:
         if not self.has_partitioner:
@@ -186,64 +218,10 @@ class BioBlobsLightningModule(pl.LightningModule):
             partitioner.set_epoch(self.current_epoch)
 
     def validation_step(self, batch, batch_idx):
-        logits, extra = self(batch)
-        labels = _prepare_labels(
-            batch.y,
-            logits,
-            problem_type=self.problem_type,
-            num_classes=self.num_classes,
-        )
-
-        task_loss = self._compute_task_loss(logits, labels)
-        loss = task_loss
-        if self.has_partitioner:
-            partitioner_loss = self._compute_partitioner_loss(extra)
-            if partitioner_loss is not None:
-                loss = loss + partitioner_loss
-
-        batch_size = logits.size(0)
-        self.log("val_loss", loss, on_step=False, on_epoch=True, batch_size=batch_size, prog_bar=True)
-        self.log(
-            f"val_{self.loss_metric_name}",
-            task_loss,
-            on_step=False,
-            on_epoch=True,
-            batch_size=batch_size,
-        )
-
-        self._accumulate_epoch_outputs("val", logits, labels)
-        self._log_partitioner_metrics("val", extra, batch_size=batch_size)
-        return loss
+        return self._shared_step(batch, "val")
 
     def test_step(self, batch, batch_idx):
-        logits, extra = self(batch)
-        labels = _prepare_labels(
-            batch.y,
-            logits,
-            problem_type=self.problem_type,
-            num_classes=self.num_classes,
-        )
-
-        task_loss = self._compute_task_loss(logits, labels)
-        loss = task_loss
-        if self.has_partitioner:
-            partitioner_loss = self._compute_partitioner_loss(extra)
-            if partitioner_loss is not None:
-                loss = loss + partitioner_loss
-
-        batch_size = logits.size(0)
-        self.log("test_loss", loss, on_step=False, on_epoch=True, batch_size=batch_size)
-        self.log(
-            f"test_{self.loss_metric_name}",
-            task_loss,
-            on_step=False,
-            on_epoch=True,
-            batch_size=batch_size,
-        )
-
-        self._accumulate_epoch_outputs("test", logits, labels)
-        self._log_partitioner_metrics("test", extra, batch_size=batch_size)
-        return loss
+        return self._shared_step(batch, "test")
 
     def on_train_epoch_end(self) -> None:
         self._log_epoch_metrics("train")

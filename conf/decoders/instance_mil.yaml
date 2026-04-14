@@ -1,0 +1,20 @@
+# Instance-Level MIL Decoder Configuration
+# Classifies each blob independently, takes max class number as protein prediction.
+# Forces blob consistency via the max constraint + entropy penalty.
+
+_target_: bioblobs.modules.decoders.instance_mil_decoder.InstanceMILDecoder
+
+# Dropout rate in per-blob classifier
+dropout: 0.1
+
+# Gumbel-Softmax temperature (lower = harder class commitment)
+tau_gumbel: 1.0
+
+# LogSumExp temperature for max over blobs (higher = harder max)
+tau_lse: 1.0
+
+# Entropy penalty weight (forces decisive per-blob predictions)
+lambda_entropy: 0.1
+
+# Number of blobs per protein (null = auto-detect from batch)
+num_blobs_per_protein: null

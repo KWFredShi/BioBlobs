@@ -38,6 +38,7 @@ class BioBlobsPartitioner(BasePartitioner):
         membership_sparsity: float = 1e-4,
         pooling: str = "mean",
         emit_interpretability: bool = False,
+        pretrain_checkpoint: str = None,
         eps: float = 1e-8,
         **kwargs,
     ):
@@ -71,6 +72,21 @@ class BioBlobsPartitioner(BasePartitioner):
         self.node_key = nn.Linear(input_dim, attn_dim, bias=False)
 
         self.register_buffer("epoch", torch.tensor(0, dtype=torch.long))
+
+        if pretrain_checkpoint:
+            self._load_pretrained_seed_selector(pretrain_checkpoint)
+
+    def _load_pretrained_seed_selector(self, path: str) -> None:
+        """Load pretrained seed_selector weights from a checkpoint."""
+        from loguru import logger as _logger
+        ckpt = torch.load(path, map_location="cpu", weights_only=True)
+        if "seed_selector" in ckpt:
+            self.seed_selector.load_state_dict(ckpt["seed_selector"])
+            _logger.info("Loaded pretrained seed_selector from {}", path)
+        else:
+            _logger.warning(
+                "Checkpoint {} has no 'seed_selector' key, skipping", path
+            )
 
     def get_required_features(self):
         return ["node_features", "batch", "x"]
@@ -292,6 +308,10 @@ class BioBlobsPartitioner(BasePartitioner):
         batch_data.blob_batch = blob_batch
         batch_data.blob_seed_valid = seed_valid.reshape(-1)
         batch_data.blob_seed_valid_per_graph = seed_valid
+        # Expose dense seed_logits and valid_mask so external losses (e.g.
+        # joint-pretraining alignment loss) can compute per-residue gradients.
+        batch_data.partitioner_seed_logits_dense = seed_logits
+        batch_data.partitioner_valid_mask_dense = valid_mask
         batch_data.seed_indices_per_graph = seed_indices
         batch_data.seed_scores_per_graph = torch.gather(
             seed_logits, dim=1, index=safe_seed_indices

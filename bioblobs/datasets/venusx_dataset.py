@@ -308,18 +308,30 @@ def _load_and_normalize_rows(ds_cfg) -> list[dict[str, object]]:
         )
 
     rows: list[dict[str, object]] = []
+    skipped = 0
+    skip_examples: list[str] = []
     for hf_split, local_split in HF_TO_LOCAL_SPLIT.items():
         for raw_row in _iter_split_rows(dataset_dict[hf_split], test_mode=bool(ds_cfg.get("test_mode", False))):
-            rows.append(
-                _normalize_row(
-                    dict(raw_row),
-                    local_split=local_split,
-                    target=ds_cfg.target,
-                    split_strategy=ds_cfg.split_strategy,
-                    source_repo_id=source_repo_id,
-                    pdb_repo_id=resolve_pdb_repo_id(ds_cfg),
+            try:
+                rows.append(
+                    _normalize_row(
+                        dict(raw_row),
+                        local_split=local_split,
+                        target=ds_cfg.target,
+                        split_strategy=ds_cfg.split_strategy,
+                        source_repo_id=source_repo_id,
+                        pdb_repo_id=resolve_pdb_repo_id(ds_cfg),
+                    )
                 )
-            )
+            except ValueError as exc:
+                skipped += 1
+                if len(skip_examples) < 5:
+                    skip_examples.append(str(exc))
+    if skipped > 0:
+        logger.warning(
+            "VenusX target {}: skipped {} malformed rows during normalization. Examples: {}",
+            ds_cfg.target, skipped, skip_examples,
+        )
     return rows
 
 

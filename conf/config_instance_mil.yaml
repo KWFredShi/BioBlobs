@@ -1,0 +1,35 @@
+# Instance-Level MIL Training Configuration
+# Per-blob classification → Gumbel-Softmax commitment → max class number
+# Designed to improve blob consistency across random seeds.
+
+defaults:
+  - datasets: ec
+  - encoders: gvp
+  - partitioners: bioblobs
+  - codebooks: none
+  - decoders: instance_mil
+  - training: baseline
+  - tasks: multi-class
+  - _self_
+
+# W&B configuration
+wandb:
+  project_name: BioBlobs
+  job_name: instance_mil_experiment
+  job_type: instance_mil_tune
+  use_wandb: false
+
+# Hydra configuration
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ./outputs/_hydra/${now:%Y-%m-%d_%H-%M-%S}
+  output_subdir: null
+
+# Override selected dataset defaults
+datasets:
+  test_mode: false
+
+# Pooling not used with instance MIL (decoder handles it internally)
+pooling: null
