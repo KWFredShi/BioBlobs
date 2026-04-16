@@ -19,6 +19,7 @@ import random
 from pathlib import Path
 from typing import Sequence
 
+import torch
 from loguru import logger
 from omegaconf import OmegaConf
 
@@ -81,17 +82,11 @@ def load_pooled_venusx(
     seed: int = 42,
 ) -> tuple[dict[str, list[dict]], int]:
     """
-    Load and pool VenusX categories. Returns dict with:
-        - pretrain_train, pretrain_val   (labeled fraction, residue-aux-loss)
-        - main_train,     main_val       (remaining fraction, CE only)
-        - test
-    plus the unified number of classes.
+    Load and pool VenusX categories (RAM-resident version).
 
-    Args:
-        cfg_base: full Hydra config (cfg.datasets.* is mutated per-target).
-        targets: list of VenusX targets to pool.
-        pretrain_fraction: fraction of train/val to use for the labeled pretrain pool.
-        seed: RNG seed for deterministic splitting.
+    Warning: this keeps the entire pooled dataset in memory. For large targets
+    (e.g. Dom with 84k samples), prefer ``stream_pool_to_shards`` which
+    processes one target at a time and writes directly to disk.
 
     Returns:
         (pooled_dict, num_classes)
@@ -155,6 +150,171 @@ def load_pooled_venusx(
     pooled["_token_map"] = token_map
 
     return pooled, num_classes
+
+
+def _discover_interpro_ids(cfg_base, targets: Sequence[str]) -> dict[str, int]:
+    """
+    Light pre-pass: load each target once, extract InterPro IDs, free memory.
+    Returns the unified token map without holding all structures.
+    """
+    all_ids: set[str] = set()
+    for target in targets:
+        logger.info("Scanning InterPro IDs for target: {}", target)
+        cfg = OmegaConf.create(OmegaConf.to_container(cfg_base, resolve=True))
+        cfg.datasets.target = target
+        structures, _ = load_prepared_structures(cfg)
+        for items in structures.values():
+            for s in items:
+                all_ids.add(str(s["interpro_id"]))
+        del structures
+    token_map = {iid: idx for idx, iid in enumerate(sorted(all_ids))}
+    return token_map
+
+
+def stream_pool_to_shards(
+    cfg_base,
+    out_dir: str | Path,
+    targets: Sequence[str] = VENUSX_TARGETS,
+    pretrain_fraction: float = 0.1,
+    seed: int = 42,
+    shard_size: int = 1000,
+) -> tuple[dict[str, dict], dict[str, int]]:
+    """
+    Load each target one-at-a-time and write split shards directly to disk.
+    Never holds more than one target + one current shard in RAM.
+
+    Args:
+        cfg_base: Hydra config.
+        out_dir: directory to write shard files + manifest.json.
+        targets: VenusX targets to pool.
+        pretrain_fraction: fraction split into the labeled pretrain pool.
+        seed: deterministic split seed.
+        shard_size: proteins per on-disk shard.
+
+    Returns:
+        (manifest, token_map) — manifest compatible with ShardedStreamingDataset.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Pass 1: build unified token map by scanning InterPro IDs only.
+    token_map = _discover_interpro_ids(cfg_base, targets)
+    num_classes = len(token_map)
+    logger.success(
+        "Unified {} InterPro classes across {} targets", num_classes, len(targets)
+    )
+
+    split_names = ("pretrain_train", "pretrain_val", "main_train", "main_val", "test")
+    split_buffers: dict[str, list[dict]] = {s: [] for s in split_names}
+    split_shard_idx: dict[str, int] = {s: 0 for s in split_names}
+    split_paths: dict[str, list[str]] = {s: [] for s in split_names}
+    split_node_counts: dict[str, list[int]] = {s: [] for s in split_names}
+    split_totals: dict[str, int] = {s: 0 for s in split_names}
+
+    for s in split_names:
+        (out_dir / s).mkdir(parents=True, exist_ok=True)
+
+    def _flush(split: str, force: bool = False) -> None:
+        buf = split_buffers[split]
+        while len(buf) >= shard_size:
+            chunk = buf[:shard_size]
+            buf = buf[shard_size:]
+            idx = split_shard_idx[split]
+            path = out_dir / split / f"shard_{idx:04d}.pt"
+            torch.save(chunk, path)
+            split_paths[split].append(str(path))
+            split_node_counts[split].extend(len(p["seq"]) for p in chunk)
+            split_totals[split] += len(chunk)
+            split_shard_idx[split] += 1
+        if force and buf:
+            idx = split_shard_idx[split]
+            path = out_dir / split / f"shard_{idx:04d}.pt"
+            torch.save(buf, path)
+            split_paths[split].append(str(path))
+            split_node_counts[split].extend(len(p["seq"]) for p in buf)
+            split_totals[split] += len(buf)
+            split_shard_idx[split] += 1
+            buf = []
+        split_buffers[split] = buf
+
+    # Pass 2: one target at a time, split and append to buffers; flush periodically.
+    for target in targets:
+        logger.info("Loading + sharding target: {}", target)
+        cfg = OmegaConf.create(OmegaConf.to_container(cfg_base, resolve=True))
+        cfg.datasets.target = target
+        structures, _ = load_prepared_structures(cfg)
+
+        train = _remap_labels(structures.get("train", []), token_map)
+        val = _remap_labels(structures.get("val", []), token_map)
+        test = _remap_labels(structures.get("test", []), token_map)
+        del structures
+
+        pre_train, rest_train = _subsample(train, pretrain_fraction, seed + hash(target) % 1000)
+        pre_val, rest_val = _subsample(val, pretrain_fraction, seed + hash(target) % 1000 + 1)
+        del train, val
+
+        for s in pre_train:
+            s["venusx_target"] = target
+            split_buffers["pretrain_train"].append(s)
+        _flush("pretrain_train")
+
+        for s in pre_val:
+            s["venusx_target"] = target
+            split_buffers["pretrain_val"].append(s)
+        _flush("pretrain_val")
+
+        for s in rest_train:
+            s["venusx_target"] = target
+            split_buffers["main_train"].append(s)
+        _flush("main_train")
+
+        for s in rest_val:
+            s["venusx_target"] = target
+            split_buffers["main_val"].append(s)
+        _flush("main_val")
+
+        for s in test:
+            s["venusx_target"] = target
+            split_buffers["test"].append(s)
+        _flush("test")
+
+        # Free target references before loading the next
+        del pre_train, pre_val, rest_train, rest_val, test
+        import gc
+        gc.collect()
+
+        logger.info(
+            "  After {}: pretrain_train={}, pretrain_val={}, main_train={}, main_val={}, test={}",
+            target,
+            split_totals["pretrain_train"] + len(split_buffers["pretrain_train"]),
+            split_totals["pretrain_val"] + len(split_buffers["pretrain_val"]),
+            split_totals["main_train"] + len(split_buffers["main_train"]),
+            split_totals["main_val"] + len(split_buffers["main_val"]),
+            split_totals["test"] + len(split_buffers["test"]),
+        )
+
+    # Flush any remaining partial shards
+    for s in split_names:
+        _flush(s, force=True)
+
+    manifest: dict[str, dict] = {}
+    for s in split_names:
+        manifest[s] = {
+            "shard_paths": split_paths[s],
+            "shard_size": shard_size,
+            "total_items": split_totals[s],
+            "node_counts": split_node_counts[s],
+        }
+
+    manifest_path = out_dir / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2))
+
+    logger.success(
+        "Stream-sharded splits: pretrain_train={}, pretrain_val={}, main_train={}, main_val={}, test={}",
+        split_totals["pretrain_train"], split_totals["pretrain_val"],
+        split_totals["main_train"], split_totals["main_val"], split_totals["test"],
+    )
+    return manifest, token_map
 
 
 def save_pooled_token_map(token_map: dict[str, int], path: str) -> None:

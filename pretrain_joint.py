@@ -26,9 +26,12 @@ from torch_scatter import scatter_softmax
 from loguru import logger
 from hydra.utils import instantiate
 
-from bioblobs.datasets.venusx_pooled import load_pooled_venusx, save_pooled_token_map
+from bioblobs.datasets.venusx_pooled import save_pooled_token_map, stream_pool_to_shards
 from bioblobs.datasets.featurizers import build_featurizer
-from bioblobs.datasets.proteinshake_dataset import ProteinClassificationDataset
+from bioblobs.datasets.streaming_dataset import (
+    ShardBatchSampler,
+    ShardedStreamingDataset,
+)
 from bioblobs.utils import set_seed
 from bioblobs_framework import BioBlobsFramework
 
@@ -106,36 +109,60 @@ def main(cfg: DictConfig):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     logger.info("Device: {}", device)
 
-    # ── Load pooled VenusX ──────────────────────────────────────────────
-    pooled, num_classes = load_pooled_venusx(
-        cfg,
+    # ── Stream-shard pooled VenusX (one target at a time → disk) ───────
+    out_dir = Path(cfg.pretrain.checkpoint_path).parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    shards_dir = out_dir / "shards"
+    shard_size = int(cfg.pretrain.get("shard_size", 1000))
+
+    manifest, token_map = stream_pool_to_shards(
+        cfg_base=cfg,
+        out_dir=shards_dir,
         targets=tuple(cfg.pretrain.get("targets", ("Act", "BindI", "Evo", "Motif", "Dom"))),
         pretrain_fraction=cfg.pretrain.get("pretrain_fraction", 0.1),
         seed=cfg.pretrain.get("split_seed", 42),
+        shard_size=shard_size,
     )
-    token_map = pooled.pop("_token_map")
+    num_classes = len(token_map)
 
-    # Save token map, pooled splits, and resolved config for the downstream phase
-    out_dir = Path(cfg.pretrain.checkpoint_path).parent
-    out_dir.mkdir(parents=True, exist_ok=True)
     save_pooled_token_map(token_map, str(out_dir / "pooled_token_map.json"))
-    torch.save(pooled, out_dir / "pooled_splits.pt")
     OmegaConf.save(cfg, out_dir / "resolved_config.yaml", resolve=True)
-    logger.success("Saved pooled token map + splits + resolved config to {}", out_dir)
+    logger.success("Saved token map + resolved config to {}", out_dir)
 
-    # ── Featurize ───────────────────────────────────────────────────────
+    # ── Build streaming datasets ────────────────────────────────────────
     if "encoder" not in cfg.datasets:
         OmegaConf.update(cfg, "datasets.encoder", "gvp", merge=False)
     featurizer = build_featurizer(cfg)
 
-    train_ds = ProteinClassificationDataset(
-        pooled["pretrain_train"], num_classes=num_classes, featurizer=featurizer,
+    def _make_ds(split):
+        m = manifest[split]
+        return ShardedStreamingDataset(
+            shard_paths=m["shard_paths"],
+            shard_size=m["shard_size"],
+            total_items=m["total_items"],
+            num_classes=num_classes,
+            featurizer=featurizer,
+            cache_size=2,
+            node_counts=m["node_counts"],
+        )
+
+    train_ds = _make_ds("pretrain_train")
+    val_ds = _make_ds("pretrain_val")
+
+    train_sampler = ShardBatchSampler(
+        shard_size=manifest["pretrain_train"]["shard_size"],
+        total_items=manifest["pretrain_train"]["total_items"],
+        batch_size=cfg.pretrain.batch_size,
+        shuffle=True, seed=cfg.pretrain.get("seed", 42),
     )
-    val_ds = ProteinClassificationDataset(
-        pooled["pretrain_val"], num_classes=num_classes, featurizer=featurizer,
+    val_sampler = ShardBatchSampler(
+        shard_size=manifest["pretrain_val"]["shard_size"],
+        total_items=manifest["pretrain_val"]["total_items"],
+        batch_size=cfg.pretrain.batch_size,
+        shuffle=False, seed=0,
     )
-    train_loader = DataLoader(train_ds, batch_size=cfg.pretrain.batch_size, shuffle=True)
-    val_loader = DataLoader(val_ds, batch_size=cfg.pretrain.batch_size, shuffle=False)
+    train_loader = DataLoader(train_ds, batch_sampler=train_sampler, num_workers=0)
+    val_loader = DataLoader(val_ds, batch_sampler=val_sampler, num_workers=0)
 
     # ── Build framework ────────────────────────────────────────────────
     model = BioBlobsFramework(cfg, num_classes).to(device)
@@ -168,6 +195,7 @@ def main(cfg: DictConfig):
 
     # ── Training loop ──────────────────────────────────────────────────
     for epoch in range(cfg.pretrain.epochs):
+        train_sampler.set_epoch(epoch)
         model.train()
         train_losses = {"total": [], "ce": [], "align": [], "spread": []}
         for batch in train_loader:

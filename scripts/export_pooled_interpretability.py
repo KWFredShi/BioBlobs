@@ -1,17 +1,17 @@
 """
 Post-hoc interpretability export for the pooled VenusX semi-supervised setup.
 
-Bypasses EC ProteinShake validation in posthoc_blob_interpretability and uses
-the pre-saved pooled splits + unified token map from the pretraining phase.
+Loads data from streaming shards (no full dataset in RAM) and exports per-protein
+JSON files compatible with the blob robustness analysis.
 
 Usage:
     python scripts/export_pooled_interpretability.py \
         --config <resolved_config.yaml> \
         --checkpoint <best.ckpt> \
-        --pooled-splits <pooled_splits.pt> \
+        --shards-manifest <shards/manifest.json> \
         --token-map <pooled_token_map.json> \
         --num-classes <num_classes> \
-        --split val \
+        --split main_val \
         --output-dir <export_dir>
 """
 
@@ -25,7 +25,6 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-import torch
 from omegaconf import OmegaConf
 from torch_geometric.loader import DataLoader
 from loguru import logger
@@ -37,17 +36,21 @@ from bioblobs.analysis.posthoc_blob_interpretability import (
     resolve_device,
 )
 from bioblobs.datasets.featurizers import build_featurizer
-from bioblobs.datasets.proteinshake_dataset import ProteinClassificationDataset
+from bioblobs.datasets.streaming_dataset import (
+    ShardBatchSampler,
+    ShardedStreamingDataset,
+    load_streaming_manifest,
+)
 
 
 def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument("--config", required=True)
     p.add_argument("--checkpoint", required=True)
-    p.add_argument("--pooled-splits", required=True)
+    p.add_argument("--shards-manifest", required=True)
     p.add_argument("--token-map", required=True)
     p.add_argument("--num-classes", type=int, required=True)
-    p.add_argument("--split", default="val", choices=["main_val", "val", "test"])
+    p.add_argument("--split", default="main_val")
     p.add_argument("--output-dir", required=True)
     p.add_argument("--device", default="auto")
     p.add_argument("--top-k-blobs", type=int, default=5)
@@ -65,7 +68,7 @@ def main():
     args = parse_args()
     device = resolve_device(args.device)
 
-    # ── Load model (reuses posthoc_blob_interpretability helper) ────────
+    # ── Load model ──────────────────────────────────────────────────────
     logger.info("Loading model from {}", args.checkpoint)
     model, cfg, _ = load_posthoc_model(
         checkpoint_path=args.checkpoint,
@@ -74,29 +77,38 @@ def main():
         device=args.device,
     )
 
-    # ── Build dataset from pooled splits ────────────────────────────────
-    pooled = torch.load(args.pooled_splits, weights_only=False)
+    # ── Build streaming dataset ─────────────────────────────────────────
+    manifest = load_streaming_manifest(args.shards_manifest)
     split_key = args.split
     if split_key == "val":
-        # Convenience alias: we usually want the main_val set for consistency analysis
         split_key = "main_val"
-    if split_key not in pooled:
-        raise ValueError(f"Pooled splits has no key {split_key!r}; keys: {list(pooled)}")
-
-    structures = pooled[split_key]
-    logger.info("Loaded {} structures for split={}", len(structures), split_key)
+    if split_key not in manifest:
+        raise ValueError(f"Manifest has no key {split_key!r}; keys: {list(manifest)}")
 
     featurizer = build_featurizer(cfg)
-    dataset = ProteinClassificationDataset(
-        structures, num_classes=args.num_classes, featurizer=featurizer,
+    m = manifest[split_key]
+    dataset = ShardedStreamingDataset(
+        shard_paths=m["shard_paths"],
+        shard_size=m["shard_size"],
+        total_items=m["total_items"],
+        num_classes=args.num_classes,
+        featurizer=featurizer,
+        cache_size=2,
     )
-    loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False)
+    sampler = ShardBatchSampler(
+        shard_size=m["shard_size"],
+        total_items=m["total_items"],
+        batch_size=args.batch_size,
+        shuffle=False, seed=0,
+    )
+    loader = DataLoader(dataset, batch_sampler=sampler, num_workers=0)
+
+    logger.info("Loaded {} samples for split={} ({} shards)",
+                m["total_items"], split_key, len(m["shard_paths"]))
 
     label_decoder = _label_decoder_from_token_map(args.token_map)
     output_path = _ensure_directory(Path(args.output_dir))
 
-    # PDB resolver — the consistency metrics don't read the actual file,
-    # so a placeholder path is fine.
     def pdb_resolver(protein_id: str) -> Path:
         return Path("/dev/null/venusx_pooled_pdb") / f"{protein_id}.pdb"
 
@@ -116,7 +128,7 @@ def main():
     )
 
     summary = {
-        "mode": "pooled_venusx",
+        "mode": "pooled_venusx_streaming",
         "checkpoint_path": str(Path(args.checkpoint).resolve()),
         "config_path": str(Path(args.config).resolve()),
         "device": str(device),

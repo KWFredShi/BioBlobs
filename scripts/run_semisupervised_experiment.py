@@ -64,8 +64,8 @@ def main():
                         help="Skip Phase 1 (assumes pretrained checkpoint already exists).")
     parser.add_argument("--pretrained-ckpt", default=None,
                         help="Override path to pretrained checkpoint (if --skip-pretrain).")
-    parser.add_argument("--pooled-splits", default=None,
-                        help="Override path to pre-computed pooled splits.")
+    parser.add_argument("--shards-manifest", default=None,
+                        help="Override path to streaming shards manifest.json.")
     parser.add_argument("--num-classes", type=int, default=None,
                         help="Override num_classes (when --skip-pretrain).")
     parser.add_argument("--pretrain-overrides", nargs="*", default=[],
@@ -78,7 +78,7 @@ def main():
     pretrain_dir = output_dir / "pretrain"
     pretrain_dir.mkdir(parents=True, exist_ok=True)
     pretrain_ckpt_path = args.pretrained_ckpt or str(pretrain_dir / "checkpoint.pt")
-    pooled_splits_path = args.pooled_splits or str(pretrain_dir / "pooled_splits.pt")
+    shards_manifest_path = args.shards_manifest or str(pretrain_dir / "shards" / "manifest.json")
 
     # ── Phase 1: joint pretraining ─────────────────────────────────────
     if args.skip_pretrain:
@@ -92,11 +92,10 @@ def main():
         ] + list(args.pretrain_overrides)
         log = run(cmd, capture=True)
         num_classes = find_num_classes(log)
-        # The pretrain script saves pooled_splits next to the checkpoint
-        pooled_splits_path = str(Path(pretrain_ckpt_path).parent / "pooled_splits.pt")
+        shards_manifest_path = str(Path(pretrain_ckpt_path).parent / "shards" / "manifest.json")
 
     print(f"\n[orchestrator] num_classes = {num_classes}")
-    print(f"[orchestrator] pooled_splits = {pooled_splits_path}")
+    print(f"[orchestrator] shards_manifest = {shards_manifest_path}")
     print(f"[orchestrator] pretrained_ckpt = {pretrain_ckpt_path}")
 
     # ── Phase 2: main training ─────────────────────────────────────────
@@ -108,7 +107,7 @@ def main():
             resolved_cfg = str(Path(pretrain_ckpt_path).parent / "resolved_config.yaml")
             cmd = [
                 "python", "main_train_pooled.py",
-                "--pooled-splits", pooled_splits_path,
+                "--shards-manifest", shards_manifest_path,
                 "--num-classes", str(num_classes),
                 "--seed", str(seed),
                 "--epochs", str(args.main_epochs),
@@ -135,7 +134,7 @@ def main():
                 "python", "scripts/export_pooled_interpretability.py",
                 "--config", str(seed_dir / "resolved_config.yaml"),
                 "--checkpoint", str(ckpts[0]),
-                "--pooled-splits", pooled_splits_path,
+                "--shards-manifest", shards_manifest_path,
                 "--token-map", pooled_token_map,
                 "--num-classes", str(num_classes),
                 "--split", "main_val",

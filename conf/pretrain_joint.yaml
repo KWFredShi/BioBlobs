@@ -12,7 +12,7 @@ defaults:
   - _self_
 
 datasets:
-  data_dir: /home/shik2/BioBlobs/data
+  data_dir: ./data  # override with absolute path if needed
   split_strategy: MF50
   test_mode: false
   encoder: gvp
@@ -22,7 +22,8 @@ datasets:
 pretrain:
   seed: 42
   split_seed: 42
-  targets: [Act, BindI, Evo, Motif]
+  targets: [Act, BindI, Evo, Motif, Dom]
+  shard_size: 1000        # proteins per on-disk shard (controls streaming granularity)
   pretrain_fraction: 0.1
   epochs: 40
   lr: 0.0003

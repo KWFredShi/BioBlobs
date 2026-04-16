@@ -29,14 +29,19 @@ from torch_geometric.loader import DataLoader
 from loguru import logger
 
 from bioblobs.datasets.featurizers import build_featurizer
-from bioblobs.datasets.proteinshake_dataset import ProteinClassificationDataset
+from bioblobs.datasets.streaming_dataset import (
+    ShardBatchSampler,
+    ShardedStreamingDataset,
+    load_streaming_manifest,
+)
 from bioblobs.training import BioBlobsLightningModule
 from bioblobs.utils import set_seed
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pooled-splits", required=True)
+    parser.add_argument("--shards-manifest", required=True,
+                        help="Path to manifest.json written by pretrain_joint.py")
     parser.add_argument("--pretrain-ckpt", default=None)
     parser.add_argument("--num-classes", type=int, required=True)
     parser.add_argument("--seed", type=int, default=0)
@@ -74,21 +79,45 @@ def main():
     # Save the resolved config alongside checkpoints (needed by interpretability export)
     OmegaConf.save(cfg, output_dir / "resolved_config.yaml")
 
-    # ── Load pooled splits ─────────────────────────────────────────────
-    pooled = torch.load(args.pooled_splits, weights_only=False)
-    logger.info("Pooled splits loaded:")
+    # ── Load streaming shards manifest ──────────────────────────────────
+    manifest = load_streaming_manifest(args.shards_manifest)
+    logger.info("Streaming manifest loaded:")
     for k in ("main_train", "main_val", "test"):
-        logger.info("  {}: {} samples", k, len(pooled[k]))
+        logger.info("  {}: {} samples ({} shards)",
+                    k, manifest[k]["total_items"], len(manifest[k]["shard_paths"]))
 
-    # ── Featurize ──────────────────────────────────────────────────────
+    # ── Build streaming datasets ────────────────────────────────────────
     featurizer = build_featurizer(cfg)
-    train_ds = ProteinClassificationDataset(pooled["main_train"], num_classes=args.num_classes, featurizer=featurizer)
-    val_ds = ProteinClassificationDataset(pooled["main_val"], num_classes=args.num_classes, featurizer=featurizer)
-    test_ds = ProteinClassificationDataset(pooled["test"], num_classes=args.num_classes, featurizer=featurizer)
 
-    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True)
-    val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False)
-    test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False)
+    def _make_ds(split):
+        m = manifest[split]
+        return ShardedStreamingDataset(
+            shard_paths=m["shard_paths"],
+            shard_size=m["shard_size"],
+            total_items=m["total_items"],
+            num_classes=args.num_classes,
+            featurizer=featurizer,
+            cache_size=2,
+            node_counts=m["node_counts"],
+        )
+
+    def _make_sampler(split, shuffle):
+        m = manifest[split]
+        return ShardBatchSampler(
+            shard_size=m["shard_size"],
+            total_items=m["total_items"],
+            batch_size=args.batch_size,
+            shuffle=shuffle,
+            seed=args.seed if shuffle else 0,
+        )
+
+    train_ds = _make_ds("main_train")
+    val_ds = _make_ds("main_val")
+    test_ds = _make_ds("test")
+
+    train_loader = DataLoader(train_ds, batch_sampler=_make_sampler("main_train", True), num_workers=0)
+    val_loader = DataLoader(val_ds, batch_sampler=_make_sampler("main_val", False), num_workers=0)
+    test_loader = DataLoader(test_ds, batch_sampler=_make_sampler("test", False), num_workers=0)
 
     # ── Lightning module (loads pretrain checkpoint via cfg) ───────────
     module = BioBlobsLightningModule(cfg, args.num_classes)
